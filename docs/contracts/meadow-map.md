@@ -6,10 +6,17 @@ Branch `feature/meadow-map`. Owner: Conductor + Pawan (taste). Status: draft, 20
 
 Replace the code-and-script-generated meadow with a hand-built `Meadow` map of the best quality the Quest can hold at 72 fps. Code only places photos. The space itself is authored in the editor through Unreal MCP, with Pawan judging the look.
 
+## Decided (Pawan, 2026-12-16)
+
+- **Art direction:** stylized, built entirely from the Stylized Nature Pack (Fab, owned). Its own ground meshes and materials make the terrain. No separate landscape auto material.
+- **Mood:** a pleasant evening, a calm place to watch your memories.
+- **Static space:** the viewer stays in one spot. The scene is a fixed piece built for the views from that spot, not an open world. Detail goes where the eye lands near the spiral. Anything beyond reach is a cheap backdrop: low-poly silhouettes, billboards, sky.
+- **Layout (sketch approved):** concentric rings around the anchor. Walk zone (to about 5.6 m), photo helix ring (about 6.2 m), ferns, rocks and clover (to about 12 m), broadleaf trees (12–30 m) with a gap toward the sun, pines (30–90 m), then **mountains beyond the pines** as the far backdrop. The pack has no mountains. Build them as low-poly silhouettes (scaled rock meshes or simple mountain meshes), unlit or with baked light, no collision.
+- **Sun by time of day, baked:** lighting stays baked, but in **several lighting scenarios** (UE Lighting Scenario sublevels, each with its own lightmaps): **Morning, Evening and Night** (confirmed by Pawan, 2026-12-16), to match the existing Dawn/Sunset/Night sky presets. When the app starts, it picks the scenario from the device's local time. No dynamic sun at runtime. Cost: one set of lightmaps loaded at a time. Check memory and load time on the device.
+- **Walking:** allowed, but only inside the photo helix ring. The existing boundary (`SpiralBoundaryMarginCm`, 60 cm inside the ring, tapering with height) enforces it. The anchor sets the helix centre, so the pawn start, the spiral and the boundary share one centre. Scenery inside the ring (about 3.8–6.2 m radius) stays clear and walkable. The richest detail sits just outside the ring and between the photos.
+
 ## Open decisions (Pawan)
 
-- **Art direction:** stylized (painterly, soft) or realistic (photo-scanned)? Time of day and mood?
-- **Size:** how far the player can walk, and what sits on the horizon.
 - **Positioning fixes:** which photo, dial or menu placements feel wrong today (a list from the headset).
 
 ## Inputs
