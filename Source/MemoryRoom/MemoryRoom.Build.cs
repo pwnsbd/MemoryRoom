@@ -7,6 +7,10 @@ public class MemoryRoom : ModuleRules
 	public MemoryRoom(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+
+		// Code is grouped by layer in subfolders (Core/, Space/, WristDial/). Includes name the
+		// folder from the module root, e.g. #include "Core/MemoryRoomSpiralLayout.h".
+		PublicIncludePaths.Add(ModuleDirectory);
 	
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "ImageWrapper", "Json", "JsonUtilities", "HeadMountedDisplay", "XRBase", "EnhancedInput" });
 

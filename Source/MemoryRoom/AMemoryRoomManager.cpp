@@ -3,6 +3,7 @@
 
 #include "AMemoryRoomManager.h"
 #include "MemoryRoom.h"
+#include "Core/MemoryRoomSpiralLayout.h"
 
 #if PLATFORM_ANDROID
 #include "AndroidMediaStorePhotoSource.h"
@@ -16,6 +17,7 @@
 #include "MemoryRoomDustActor.h"
 #include "MemoryRoomGroundActor.h"
 #include "MemoryRoomSkyButtonActor.h"
+#include "WristDial/MemoryRoomWristDialActor.h"
 #include "MemoryRoomUIGlass.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "MemoryRoomSkyDomeActor.h"
@@ -596,17 +598,30 @@ void AMemoryRoomManager::BeginPlay()
 	{
 		AMemoryRoomSkyDomeActor::FindOrSpawn(GetWorld(), SkyDomeActorClass);
 	}
-	if (bAutoSpawnSkyButton)
+	if (bUseWristDial)
 	{
-		AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::TimeOfDay, FVector::ZeroVector, SkyButtonActorClass);
+		// The dial does what the three pucks did, so retire any pucks placed in the level for
+		// this play session only; the level itself is untouched.
+		for (TActorIterator<AMemoryRoomSkyButtonActor> It(GetWorld()); It; ++It)
+		{
+			It->Destroy();
+		}
+		AMemoryRoomWristDialActor::FindOrSpawn(GetWorld(), WristDialActorClass);
 	}
-	if (bAutoSpawnSettingsButton)
+	else
 	{
-		AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::Settings, SettingsButtonExtraOffset, SkyButtonActorClass);
-	}
-	if (bAutoSpawnResetPlacementsButton)
-	{
-		AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::ResetPlacements, ResetPlacementsButtonExtraOffset, SkyButtonActorClass);
+		if (bAutoSpawnSkyButton)
+		{
+			AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::TimeOfDay, FVector::ZeroVector, SkyButtonActorClass);
+		}
+		if (bAutoSpawnSettingsButton)
+		{
+			AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::Settings, SettingsButtonExtraOffset, SkyButtonActorClass);
+		}
+		if (bAutoSpawnResetPlacementsButton)
+		{
+			AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::ResetPlacements, ResetPlacementsButtonExtraOffset, SkyButtonActorClass);
+		}
 	}
 	if (bAutoSpawnDust)
 	{
@@ -622,6 +637,9 @@ void AMemoryRoomManager::BeginPlay()
 	// Anchor the player to the room centre BEFORE anything lays out around them - the photo
 	// spiral centres on the player, so the player has to be in the right place first.
 	SnapPlayerPawnToFloor();
+
+	// Open in the space Memory Room was left in (meadow or hallway), with no fade.
+	SetUpSpaces();
 
 	// The room opens on the theme. There is no separate loading screen in this project, so
 	// this is the "loading transition" hook: it runs once, right after the world is built and
@@ -766,69 +784,83 @@ void AMemoryRoomManager::SnapPlayerPawnToFloor()
 void AMemoryRoomManager::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
-	TickTurn(DeltaTime);
-	TickLocomotion(DeltaTime);
+	// The hallway is a place to stand still: no walking and no smooth turning there. Turning
+	// your head and body still works, the same as standing in a real gallery.
+	const bool bInHallway = IsInHallway();
+	if (!bInHallway)
+	{
+		TickTurn(DeltaTime);
+		TickLocomotion(DeltaTime);
+	}
 	RefreshCachedHelixCenterLocation();
 
-	if (!FMath::IsNearlyEqual(ScrollOffset, LastAppliedScrollOffset))
+	if (bInHallway)
 	{
-		TargetScrollOffset = ScrollOffset;
-		ScrollVelocity = 0.0f;
-	}
-
-	// Turning takes priority over scrolling: a diagonal or imperfect sideways push on the same
-	// stick would otherwise rotate the room and move the gallery at once, which is a reliable
-	// way to make someone motion-sick in VR. Any real turn deflection zeroes scroll for the
-	// frame rather than blending the two.
-	const bool bTurningNow = FMath::Abs(TurnInputX) > 0.15f;
-	const float CombinedScrollInput = bTurningNow ? 0.0f : (ScrollInputAmount + HeldScrollInputAmount);
-	const bool bHasScrollInput = !FMath::IsNearlyZero(CombinedScrollInput);
-	if (bHasScrollInput)
-	{
-		const float ScrollUnitsPerSecond = FMath::Max(MaximumScrollSpeed, 0.0f) * ScrollSpeed;
-		TargetScrollOffset += CombinedScrollInput * ScrollUnitsPerSecond * DeltaTime;
-
-		// Theme scroll cue: one-shot on the rest -> moving edge, re-armed once the stick
-		// returns to centre below.
-		if (!bScrollWhooshActive)
-		{
-			bScrollWhooshActive = true;
-			PlayThemeCue(ActiveAudio.ScrollWhoosh, ActiveAudio.ScrollWhooshVolume, FVector::ZeroVector);
-		}
+		TickHallway(DeltaTime, ScrollInputAmount + HeldScrollInputAmount);
+		ScrollInputAmount = 0.0f;
 	}
 	else
 	{
-		// Stop where the player released the stick/wheel instead of coasting toward an old target.
-		TargetScrollOffset = ScrollOffset;
-		bScrollWhooshActive = false;
-	}
+		if (!FMath::IsNearlyEqual(ScrollOffset, LastAppliedScrollOffset))
+		{
+			TargetScrollOffset = ScrollOffset;
+			ScrollVelocity = 0.0f;
+		}
 
-	// Keep the scroll inside the range where photos actually exist, plus a little slack so
-	// the newest and oldest can still be brought fully into the readable band. Without this
-	// the player can scroll off into empty space and the gallery looks like it ran out.
-	if (UseVirtualizedGallery() && GalleryPathOffsets.Num() > 0)
-	{
-		// Photo i sits at path offset GalleryPathOffsets[i] + ScrollOffset. Allow scrolling
-		// from photo 0 at the bottom of the band to the last photo just past it.
-		const float MinScroll = -GalleryPathOffsets.Last() - 3.0f;
-		const float MaxScroll = static_cast<float>(FMath::Clamp(GalleryBottomMargin, 0, 20)) + 3.0f;
-		TargetScrollOffset = FMath::Clamp(TargetScrollOffset, MinScroll, MaxScroll);
-	}
-	else if (CachedPhotoPathParameters.Num() > 0)
-	{
-		const float LastPhotoPath = CachedPhotoPathParameters.Last();
-		const float Slack = FMath::Max(VisibleRangeAbove, 1.0f) * 0.5f;
-		const float MinScroll = -(LastPhotoPath) + FMath::Max(VisibleRangeBelow, 0.0f);
-		const float MaxScroll = Slack;
-		TargetScrollOffset = FMath::Clamp(TargetScrollOffset, FMath::Min(MinScroll, MaxScroll), MaxScroll);
-	}
+		// Turning takes priority over scrolling: a diagonal or imperfect sideways push on the same
+		// stick would otherwise rotate the room and move the gallery at once, which is a reliable
+		// way to make someone motion-sick in VR. Any real turn deflection zeroes scroll for the
+		// frame rather than blending the two.
+		const bool bTurningNow = FMath::Abs(TurnInputX) > 0.15f;
+		const float CombinedScrollInput = bTurningNow ? 0.0f : (ScrollInputAmount + HeldScrollInputAmount);
+		const bool bHasScrollInput = !FMath::IsNearlyZero(CombinedScrollInput);
+		if (bHasScrollInput)
+		{
+			const float ScrollUnitsPerSecond = FMath::Max(MaximumScrollSpeed, 0.0f) * ScrollSpeed;
+			TargetScrollOffset += CombinedScrollInput * ScrollUnitsPerSecond * DeltaTime;
 
-	ScrollVelocity = 0.0f;
-	ScrollOffset = ScrollSmoothing > 0.0f ? FMath::FInterpTo(ScrollOffset, TargetScrollOffset, DeltaTime, ScrollSmoothing) : TargetScrollOffset;
+			// Theme scroll cue: one-shot on the rest -> moving edge, re-armed once the stick
+			// returns to centre below.
+			if (!bScrollWhooshActive)
+			{
+				bScrollWhooshActive = true;
+				PlayThemeCue(ActiveAudio.ScrollWhoosh, ActiveAudio.ScrollWhooshVolume, FVector::ZeroVector);
+			}
+		}
+		else
+		{
+			// Stop where the player released the stick/wheel instead of coasting toward an old target.
+			TargetScrollOffset = ScrollOffset;
+			bScrollWhooshActive = false;
+		}
 
-	// Treat AddScrollInput as frame input. Axis bindings will refresh it every tick, while one-shot
-	// Enhanced Input trigger events will no longer leave the photos scrolling forever.
-	ScrollInputAmount = 0.0f;
+		// Keep the scroll inside the range where photos actually exist, plus a little slack so
+		// the newest and oldest can still be brought fully into the readable band. Without this
+		// the player can scroll off into empty space and the gallery looks like it ran out.
+		if (UseVirtualizedGallery() && GalleryPathOffsets.Num() > 0)
+		{
+			// Photo i sits at path offset GalleryPathOffsets[i] + ScrollOffset. Allow scrolling
+			// from photo 0 at the bottom of the band to the last photo just past it.
+			const float MinScroll = -GalleryPathOffsets.Last() - 3.0f;
+			const float MaxScroll = static_cast<float>(FMath::Clamp(GalleryBottomMargin, 0, 20)) + 3.0f;
+			TargetScrollOffset = FMath::Clamp(TargetScrollOffset, MinScroll, MaxScroll);
+		}
+		else if (CachedPhotoPathParameters.Num() > 0)
+		{
+			const float LastPhotoPath = CachedPhotoPathParameters.Last();
+			const float Slack = FMath::Max(VisibleRangeAbove, 1.0f) * 0.5f;
+			const float MinScroll = -(LastPhotoPath) + FMath::Max(VisibleRangeBelow, 0.0f);
+			const float MaxScroll = Slack;
+			TargetScrollOffset = FMath::Clamp(TargetScrollOffset, FMath::Min(MinScroll, MaxScroll), MaxScroll);
+		}
+
+		ScrollVelocity = 0.0f;
+		ScrollOffset = ScrollSmoothing > 0.0f ? FMath::FInterpTo(ScrollOffset, TargetScrollOffset, DeltaTime, ScrollSmoothing) : TargetScrollOffset;
+
+		// Treat AddScrollInput as frame input. Axis bindings will refresh it every tick, while one-shot
+		// Enhanced Input trigger events will no longer leave the photos scrolling forever.
+		ScrollInputAmount = 0.0f;
+	}
 
 	const bool bScrollOffsetUnchanged = FMath::IsNearlyEqual(ScrollOffset, LastAppliedScrollOffset);
 	// Focus needs this every frame, including while scrolling, or opening a photo and then
@@ -855,7 +887,9 @@ void AMemoryRoomManager::Tick(float DeltaTime)
 		SkyDome->SetFocusDim(FocusBlend);
 	}
 
-	if (!bScrollOffsetUnchanged || bHasExpandedPhoto || bIsLoadingGallery || bFocusSettling || FocusBlend > 0.002f || bHasPendingPhotoTextures)
+	const bool bHallwayNeedsLayout = bInHallway && bHallwayLayoutDirty;
+	bHallwayLayoutDirty = false;
+	if (!bScrollOffsetUnchanged || bHallwayNeedsLayout || bHasExpandedPhoto || bIsLoadingGallery || bFocusSettling || FocusBlend > 0.002f || bHasPendingPhotoTextures)
 	{
 		LayoutSpawnedPhotos();
 	}
@@ -3888,80 +3922,52 @@ float AMemoryRoomManager::GetGalleryPhotoWidth(int32 LogicalPhotoIndex) const
 	return GetEstimatedPhotoWidth(Scale);
 }
 
+FMemoryRoomSpiralSettings AMemoryRoomManager::MakeSpiralSettings() const
+{
+	FMemoryRoomSpiralSettings Settings;
+	Settings.DegreesPerUnit = GallerySpiralDegreesPerUnit;
+	Settings.RisePerUnit = GallerySpiralRisePerUnit;
+	Settings.BaseRadius = GallerySpiralBaseRadius;
+	Settings.TopRadius = GallerySpiralTopRadius;
+	Settings.TaperHeight = GallerySpiralTaperHeight;
+	Settings.EdgeGapCm = GalleryPhotoEdgeGap;
+	Settings.OverlapLookback = GalleryOverlapLookback;
+	Settings.WindowCount = GalleryWindowCount;
+	Settings.BottomMargin = GalleryBottomMargin;
+	Settings.FadeTopCount = GalleryFadeTopCount;
+	Settings.TopMaxBlur = TopMaxBlurAmount;
+	return Settings;
+}
+
 FVector AMemoryRoomManager::EvaluateGallerySpiralPosition(float PathOffset) const
 {
-	const FVector CenterLocation = GetHelixCenterLocation();
-	const float TaperHeight = FMath::Max(GallerySpiralTaperHeight, 1.0f);
-	const float RisePerUnit = FMath::Max(GallerySpiralRisePerUnit, 0.0f);
-
-	const float HeightOffset = PathOffset * RisePerUnit;
-	const float TaperAlpha = FMath::Clamp(HeightOffset / TaperHeight, 0.0f, 1.0f);
-	const float CurrentRadius = FMath::Lerp(GallerySpiralBaseRadius, GallerySpiralTopRadius, TaperAlpha);
-	const float AngleDegrees = PathOffset * GallerySpiralDegreesPerUnit;
-
-	const FVector RingOffset = FVector(CurrentRadius, 0.0f, 0.0f).RotateAngleAxis(AngleDegrees, FVector::UpVector);
-	return CenterLocation + FVector(RingOffset.X, RingOffset.Y, PhotoHeight + HeightOffset);
+	// The spiral's shape lives in FMemoryRoomSpiralLayout; this only places it in the world.
+	return GetHelixCenterLocation() + FVector(0.0f, 0.0f, PhotoHeight) + FMemoryRoomSpiralLayout::EvaluateLocalPosition(MakeSpiralSettings(), PathOffset);
 }
 
 void AMemoryRoomManager::RebuildGalleryPathOffsets()
 {
 	const double StartSeconds = FPlatformTime::Seconds();
 	const int32 Count = GalleryPhotoFiles.Num();
-	GalleryPathOffsets.SetNumUninitialized(Count);
+
+	TArray<float> PhotoWidthsCm;
+	PhotoWidthsCm.SetNumUninitialized(Count);
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		PhotoWidthsCm[Index] = GetGalleryPhotoWidth(Index);
+	}
+
+	float MaxNudgeCm = 0.0f;
+	FMemoryRoomSpiralLayout::BuildPathOffsets(MakeSpiralSettings(), PhotoWidthsCm, GalleryPathOffsets, MaxNudgeCm);
+	// Same inputs feed the hallway; rebuild it on its next layout pass.
+	bHallwayLayoutStale = true;
 	if (Count <= 0)
 	{
 		return;
 	}
 
-	const float EdgeGap = FMath::Max(GalleryPhotoEdgeGap, 0.0f);
-	const int32 Lookback = FMath::Clamp(GalleryOverlapLookback, 0, 24);
-
-	// Convert a world-space centre-to-centre distance into path units at this point on the
-	// spiral. Arc length per unit is roughly constant here (rise + circumference), so one
-	// division is enough - no iterative solve.
-	auto PathUnitsForDistance = [this](float PathOffset, float WorldDistance) -> float
-	{
-		const float Epsilon = 0.25f;
-		const float ArcPerUnit = FMath::Max(
-			FVector::Distance(EvaluateGallerySpiralPosition(PathOffset), EvaluateGallerySpiralPosition(PathOffset + Epsilon)) / Epsilon,
-			1.0f);
-		return WorldDistance / ArcPerUnit;
-	};
-
-	GalleryPathOffsets[0] = 0.0f;
-	float MaxNudge = 0.0f;
-	for (int32 Index = 1; Index < Count; ++Index)
-	{
-		const float PrevOffset = GalleryPathOffsets[Index - 1];
-		const float RequiredCentreDistance = (GetGalleryPhotoWidth(Index - 1) + GetGalleryPhotoWidth(Index)) * 0.5f + EdgeGap;
-		float Offset = PrevOffset + FMath::Max(PathUnitsForDistance(PrevOffset, RequiredCentreDistance), 0.05f);
-
-		// Nudge forward if the new photo's centre lands too close to any recent one - this
-		// is what stops a wide photo clipping into one a turn below it.
-		const int32 First = FMath::Max(0, Index - Lookback);
-		for (int32 Pass = 0; Pass < 4; ++Pass)
-		{
-			const FVector Candidate = EvaluateGallerySpiralPosition(Offset);
-			float DeepestOverlap = 0.0f;
-			for (int32 Prev = First; Prev < Index; ++Prev)
-			{
-				const float MinCentre = (GetGalleryPhotoWidth(Prev) + GetGalleryPhotoWidth(Index)) * 0.5f * 0.9f;
-				const float Actual = FVector::Distance(Candidate, EvaluateGallerySpiralPosition(GalleryPathOffsets[Prev]));
-				DeepestOverlap = FMath::Max(DeepestOverlap, MinCentre - Actual);
-			}
-			if (DeepestOverlap <= 1.0f)
-			{
-				break;
-			}
-			Offset += PathUnitsForDistance(Offset, DeepestOverlap);
-			MaxNudge = FMath::Max(MaxNudge, DeepestOverlap);
-		}
-
-		GalleryPathOffsets[Index] = Offset;
-	}
-
 	UE_LOG(LogMemoryRoom, Log, TEXT("%s built gallery path offsets: %d photo(s), span %.1f units, max nudge %.0f cm, in %.1f ms."),
-		*GetName(), Count, GalleryPathOffsets.Last(), MaxNudge, (FPlatformTime::Seconds() - StartSeconds) * 1000.0);
+		*GetName(), Count, GalleryPathOffsets.Last(), MaxNudgeCm, (FPlatformTime::Seconds() - StartSeconds) * 1000.0);
 }
 
 void AMemoryRoomManager::EnsureGalleryPool()
@@ -3997,42 +4003,19 @@ void AMemoryRoomManager::EnsureGalleryPool()
 
 AMemoryRoomManager::FPhotoViewingState AMemoryRoomManager::BuildVirtualizedViewingState(float PathIndex) const
 {
-	const float BottomEdge = -FMath::Max(static_cast<float>(GalleryBottomMargin), 0.0f);
-	const float TopEdge = FMath::Max(static_cast<float>(GalleryWindowCount), 1.0f);
+	FMemoryRoomLayoutSlot Slot;
+	FMemoryRoomSpiralLayout::EvaluateViewingWindow(MakeSpiralSettings(), PathIndex, Slot);
+	return MakeViewingState(Slot);
+}
 
+AMemoryRoomManager::FPhotoViewingState AMemoryRoomManager::MakeViewingState(const FMemoryRoomLayoutSlot& Slot)
+{
 	FPhotoViewingState State;
-	if (PathIndex < BottomEdge - 1.5f || PathIndex > TopEdge + 0.5f)
-	{
-		return State;
-	}
-
-	float Opacity = 1.0f;
-	float ScaleMultiplier = 1.0f;
-	float BlurAmount = 0.0f;
-
-	// Ease in over the bottom couple of slots so photos do not pop at the lower edge.
-	if (PathIndex < BottomEdge + 2.0f)
-	{
-		const float Alpha = FMath::Clamp((PathIndex - BottomEdge) / 2.0f, 0.0f, 1.0f);
-		Opacity *= Alpha;
-		ScaleMultiplier = FMath::Lerp(0.85f, 1.0f, Alpha);
-	}
-
-	// The last GalleryFadeTopCount slots taper and blur into the thread.
-	const float FadeStart = TopEdge - FMath::Max(static_cast<float>(GalleryFadeTopCount), 1.0f);
-	if (PathIndex > FadeStart)
-	{
-		const float Alpha = FMath::Clamp((PathIndex - FadeStart) / FMath::Max(TopEdge - FadeStart, 1.0f), 0.0f, 1.0f);
-		Opacity *= FMath::Lerp(1.0f, 0.12f, Alpha);
-		ScaleMultiplier = FMath::Min(ScaleMultiplier, FMath::Lerp(1.0f, 0.68f, Alpha));
-		BlurAmount = FMath::Lerp(0.0f, FMath::Max(TopMaxBlurAmount, 1.0f), Alpha);
-	}
-
-	State.Opacity = FMath::Clamp(Opacity, 0.0f, 1.0f);
-	State.ScaleMultiplier = ScaleMultiplier;
-	State.BlurAmount = FMath::Max(BlurAmount, 0.0f);
-	State.bVisible = State.Opacity > KINDA_SMALL_NUMBER;
-	State.bInteractive = State.bVisible && State.Opacity > 0.2f && PathIndex < FadeStart;
+	State.Opacity = Slot.Opacity;
+	State.ScaleMultiplier = Slot.ScaleMultiplier;
+	State.BlurAmount = Slot.BlurAmount;
+	State.bVisible = Slot.bVisible;
+	State.bInteractive = Slot.bInteractive;
 	return State;
 }
 
@@ -4288,25 +4271,23 @@ void AMemoryRoomManager::LayoutVirtualizedGallery()
 		RebuildGalleryPathOffsets();
 	}
 
+	const bool bHallway = IsInHallway();
+	if (bHallway && (bHallwayLayoutStale || HallwayLayout.Num() != TotalPhotos))
+	{
+		RebuildHallwayLayout();
+	}
+
 	const float BottomEdge = -FMath::Max(static_cast<float>(GalleryBottomMargin), 0.0f);
 	const float TopEdge = FMath::Max(static_cast<float>(GalleryWindowCount), 4.0f);
 
 	// Photo i sits at path offset (GalleryPathOffsets[i] + ScrollOffset). The offsets are
 	// monotonically increasing, so binary-search the two ends of the live band.
-	auto FirstOffsetAtLeast = [this](float Target) -> int32
+	int32 FirstVisible = FMemoryRoomSpiralLayout::FirstOffsetAtLeast(GalleryPathOffsets, BottomEdge - ScrollOffset);
+	int32 LastVisible = FMemoryRoomSpiralLayout::FirstOffsetAtLeast(GalleryPathOffsets, TopEdge - ScrollOffset) - 1;
+	if (bHallway)
 	{
-		int32 Low = 0;
-		int32 High = GalleryPathOffsets.Num();
-		while (Low < High)
-		{
-			const int32 Mid = (Low + High) / 2;
-			if (GalleryPathOffsets[Mid] < Target) { Low = Mid + 1; } else { High = Mid; }
-		}
-		return Low;
-	};
-
-	int32 FirstVisible = FirstOffsetAtLeast(BottomEdge - ScrollOffset);
-	int32 LastVisible = FirstOffsetAtLeast(TopEdge - ScrollOffset) - 1;
+		HallwayLayout.GetVisibleRange(HallwayScrollCm, FirstVisible, LastVisible);
+	}
 	FirstVisible = FMath::Clamp(FirstVisible, 0, TotalPhotos - 1);
 	LastVisible = FMath::Clamp(LastVisible, 0, TotalPhotos - 1);
 
@@ -4374,6 +4355,9 @@ void AMemoryRoomManager::LayoutVirtualizedGallery()
 	// else moving. Hash every input to the transform/viewing state below; when it matches the
 	// last pass, photos already at rest in their slot keep what they have.
 	uint32 LayoutKey = GetTypeHash(ScrollOffset);
+	LayoutKey = HashCombine(LayoutKey, GetTypeHash(bHallway));
+	LayoutKey = HashCombine(LayoutKey, GetTypeHash(HallwayScrollCm));
+	LayoutKey = HashCombine(LayoutKey, GetTypeHash(HallwayLayoutRevision));
 	LayoutKey = HashCombine(LayoutKey, GetTypeHash(FocusOpacityScale));
 	LayoutKey = HashCombine(LayoutKey, GetTypeHash(CachedHelixCenterLocation));
 	LayoutKey = HashCombine(LayoutKey, GetTypeHash(GetActorTransform().GetLocation()));
@@ -4430,7 +4414,12 @@ void AMemoryRoomManager::LayoutVirtualizedGallery()
 
 		const float PathOffset = GalleryPathOffsets.IsValidIndex(Index) ? GalleryPathOffsets[Index] : static_cast<float>(Index);
 		const float PathIndex = PathOffset + ScrollOffset;
-		const FPhotoViewingState ViewingState = BuildVirtualizedViewingState(PathIndex);
+		FMemoryRoomLayoutSlot HallwaySlot;
+		if (bHallway)
+		{
+			HallwayLayout.EvaluateSlot(Index, HallwayScrollCm, HallwaySlot);
+		}
+		const FPhotoViewingState ViewingState = bHallway ? MakeViewingState(HallwaySlot) : BuildVirtualizedViewingState(PathIndex);
 
 		if (bLayoutUnchanged && Photo->IsLayoutAtRest())
 		{
@@ -4440,10 +4429,10 @@ void AMemoryRoomManager::LayoutVirtualizedGallery()
 		}
 		else
 		{
-			const float BaseScale = GetDeterministicPhotoScale(Index);
-			FTransform PhotoTransform = BuildVirtualizedPhotoTransform(Index, PathOffset + ScrollOffset);
+			const float BaseScale = bHallway ? FMath::Max(HallwayPhotoScale, 0.05f) : GetDeterministicPhotoScale(Index);
+			FTransform PhotoTransform = bHallway ? BuildHallwayPhotoTransform(HallwaySlot) : BuildVirtualizedPhotoTransform(Index, PathOffset + ScrollOffset);
 			PhotoTransform.SetScale3D(FVector(BaseScale * ViewingState.ScaleMultiplier));
-			Photo->SetLayoutTransform(PhotoTransform, ScrollOffset);
+			Photo->SetLayoutTransform(PhotoTransform, bHallway ? HallwayScrollCm : ScrollOffset);
 
 			ApplyOrQueueGalleryThumbnail(Photo, Index, ActiveDecodes);
 			Photo->ApplyViewingWindowState(ViewingState.Opacity * FocusOpacityScale, ViewingState.ScaleMultiplier, ViewingState.bInteractive, ViewingState.BlurAmount);

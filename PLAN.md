@@ -34,3 +34,13 @@ Spiral boundary, float + boundary, lantern UI flips, grab pull-in.
 ## Decisions
 - 2026-10-13 — Theme fixed to Hearth; Void removed from the menu for now. Particle style is a user setting (Dust/Leaves), not a theme property in the UI.
 - 2026-10-13 — DefaultEngine.ini Python remote execution, Content/Python, SceneIndexer test assets stay uncommitted (editor tooling, not release).
+
+## Refactor and new spaces (branch `refactor/layers-hallway-wrist-dial`, 2026-12-16)
+
+| # | Item | Status | Done when |
+|---|---|---|---|
+| R1 | Core layout layer; spiral maths moved out of the manager | committed, not compiled | Meadow looks the same in PIE |
+| R2 | Infinity hallway space with fade switch and saved choice | committed, not compiled | Switch works on Quest at 72 fps, no dizziness |
+| R3 | Wrist dial with photo-paper cards replaces the pucks | committed, not compiled | All five cards work in PIE |
+
+See docs/architecture.md.

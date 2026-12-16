@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "MemoryRoomSkyDomeActor.h"
+#include "MemoryRoomPressable.h"
 #include "MemoryRoomThemeAsset.h" // FMemoryRoomWristUIStyle
 #include "MemoryRoomSkyButtonActor.generated.h"
 
@@ -41,7 +42,7 @@ enum class EMemoryRoomWristButtonKind : uint8
  * UMemoryRoomSelectionComponent drives hover and press for both.
  */
 UCLASS(Blueprintable)
-class MEMORYROOM_API AMemoryRoomSkyButtonActor : public AActor
+class MEMORYROOM_API AMemoryRoomSkyButtonActor : public AActor, public IMemoryRoomPressable
 {
 	GENERATED_BODY()
 
@@ -54,6 +55,11 @@ public:
 	// rather than a photo.
 	bool IsButtonComponent(const UPrimitiveComponent* Component) const;
 	void SetHovered(bool bNewHovered);
+
+	// --- IMemoryRoomPressable ---
+	virtual bool IsPressableComponent(const UPrimitiveComponent* Component) const override { return IsButtonComponent(Component); }
+	virtual void SetPressableHover(const UPrimitiveComponent* Component) override { SetHovered(Component != nullptr); }
+	virtual bool PressPressable() override { return PressButton(); }
 	bool IsHovered() const { return bHovered; }
 
 	// Advances the time of day. Returns false when no sky dome could be found.

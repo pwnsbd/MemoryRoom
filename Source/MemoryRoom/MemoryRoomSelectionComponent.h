@@ -11,7 +11,6 @@ class AMemoryPhotoActor;
 class AMemoryPanoramaActor;
 class AMemoryRoomManager;
 class AMemoryRoomMenuActor;
-class AMemoryRoomSkyButtonActor;
 class UCameraComponent;
 class UMaterialInterface;
 class UStaticMesh;
@@ -310,7 +309,7 @@ private:
 	// beam/hit-indicator visuals, and writes the result into the three hover refs (each hand
 	// gets its own, so both can hover different things at once). Returns the hit photo, if any,
 	// so callers with more to do (grab-eligibility) do not need to re-trace.
-	AMemoryPhotoActor* TickHandInteraction(EMemoryRoomHand Hand, USceneComponent* Pointer, USplineComponent* Spline, USplineMeshComponent* Beam, UStaticMeshComponent* HitIndicator, bool bAllowHmdFallback, TWeakObjectPtr<AMemoryRoomMenuActor>& HoveredMenuRef, TWeakObjectPtr<AMemoryRoomSkyButtonActor>& HoveredSkyButtonRef, TWeakObjectPtr<AMemoryPhotoActor>& HoveredPhotoRef);
+	AMemoryPhotoActor* TickHandInteraction(EMemoryRoomHand Hand, USceneComponent* Pointer, USplineComponent* Spline, USplineMeshComponent* Beam, UStaticMeshComponent* HitIndicator, bool bAllowHmdFallback, TWeakObjectPtr<AMemoryRoomMenuActor>& HoveredMenuRef, TWeakObjectPtr<AActor>& HoveredPressableRef, TWeakObjectPtr<AMemoryPhotoActor>& HoveredPhotoRef);
 
 	// Right hand keeps its proven fixed-offset solve (GrabRotationOffset). Left is solved from
 	// its own measured aim/up axes instead of a guessed constant - see the property comments.
@@ -397,14 +396,15 @@ private:
 
 	TWeakObjectPtr<AMemoryPhotoActor> HoveredPhoto;
 	TWeakObjectPtr<AMemoryRoomMenuActor> HoveredMenu;
-	TWeakObjectPtr<AMemoryRoomSkyButtonActor> HoveredSkyButton;
+	// Any IMemoryRoomPressable on the wrist (the dial, or the older pucks).
+	TWeakObjectPtr<AActor> HoveredPressable;
 	// Left hand's own hover trackers - kept separate so each hand can hover something different
 	// at the same time (the photo's own hover glow is shared state, though, so two hands
 	// hovering the same photo at once is a known minor edge case: whichever hand's update runs
 	// last each tick wins the glow's source location).
 	TWeakObjectPtr<AMemoryPhotoActor> LeftHoveredPhoto;
 	TWeakObjectPtr<AMemoryRoomMenuActor> LeftHoveredMenu;
-	TWeakObjectPtr<AMemoryRoomSkyButtonActor> LeftHoveredSkyButton;
+	TWeakObjectPtr<AActor> LeftHoveredPressable;
 	TWeakObjectPtr<AMemoryPanoramaActor> PanoramaViewer;
 	TWeakObjectPtr<AMemoryPhotoActor> ExpandedPhoto;
 	TWeakObjectPtr<AMemoryPhotoActor> GrabbedPhoto;
