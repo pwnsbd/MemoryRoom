@@ -6,6 +6,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "Camera/CameraComponent.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "MemoryRoomUIGlass.h"
@@ -22,7 +24,7 @@ AMemoryRoomFadeActor::AMemoryRoomFadeActor()
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> PlaneMesh(TEXT("/Engine/BasicShapes/Plane.Plane"));
 
-	auto MakeCard = [this, Root, &PlaneMesh](const TCHAR* Name, float Pitch) -> UStaticMeshComponent*
+	auto MakeCard = [this, Root](const TCHAR* Name, float Pitch) -> UStaticMeshComponent*
 	{
 		UStaticMeshComponent* Card = CreateDefaultSubobject<UStaticMeshComponent>(Name);
 		Card->SetupAttachment(Root);
@@ -96,6 +98,21 @@ void AMemoryRoomFadeActor::FollowView()
 	const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 	if (!PC)
 	{
+		return;
+	}
+	// Ride on the pawn's camera, so the card goes wherever the camera goes in the same frame,
+	// including the jump between spaces while the screen is dark. GetPlayerViewPoint would
+	// read last frame's camera and leave the card behind for one frame.
+	const APawn* Pawn = PC->GetPawn();
+	UCameraComponent* Camera = Pawn ? Pawn->FindComponentByClass<UCameraComponent>() : nullptr;
+	if (Camera)
+	{
+		if (GetRootComponent()->GetAttachParent() != Camera)
+		{
+			AttachToComponent(Camera, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		}
+		SetActorRelativeLocation(FVector(DistanceCm, 0.0f, 0.0f));
+		SetActorRelativeRotation(FRotator::ZeroRotator);
 		return;
 	}
 	FVector ViewLocation;

@@ -27,6 +27,13 @@ class MEMORYROOM_API AMemoryRoomHallwayActor : public AActor
 	GENERATED_BODY()
 
 public:
+	// Changes the hall's width and rebuilds the walls, floor and ceiling to match.
+	void SetWallHalfWidth(float Cm)
+	{
+		WallHalfWidthCm = Cm;
+		LayOutSurfaces();
+	}
+
 	AMemoryRoomHallwayActor();
 
 	static AMemoryRoomHallwayActor* FindOrSpawn(UWorld* World, TSubclassOf<AMemoryRoomHallwayActor> HallwayClass = nullptr);

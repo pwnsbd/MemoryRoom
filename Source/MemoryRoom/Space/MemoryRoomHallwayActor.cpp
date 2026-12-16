@@ -7,6 +7,7 @@
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "EngineUtils.h"
 #include "MemoryRoomUIGlass.h"
 #include "UObject/ConstructorHelpers.h"
@@ -33,7 +34,7 @@ AMemoryRoomHallwayActor::AMemoryRoomHallwayActor()
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 
-	auto MakeSurface = [this, Root, &CubeMesh](const TCHAR* Name) -> UStaticMeshComponent*
+	auto MakeSurface = [this, Root](const TCHAR* Name) -> UStaticMeshComponent*
 	{
 		UStaticMeshComponent* Surface = CreateDefaultSubobject<UStaticMeshComponent>(Name);
 		Surface->SetupAttachment(Root);
@@ -75,7 +76,7 @@ AMemoryRoomHallwayActor* AMemoryRoomHallwayActor::FindOrSpawn(UWorld* World, TSu
 	{
 		return nullptr;
 	}
-	for (TActorIterator<AMemoryRoomHallwayActor> It(World); It; ++It)
+	for (TActorIterator<AMemoryRoomHallwayActor> It(World); It;)
 	{
 		return *It;
 	}

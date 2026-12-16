@@ -158,7 +158,7 @@ AMemoryRoomWristDialActor* AMemoryRoomWristDialActor::FindOrSpawn(UWorld* World,
 	{
 		return nullptr;
 	}
-	for (TActorIterator<AMemoryRoomWristDialActor> It(World); It; ++It)
+	for (TActorIterator<AMemoryRoomWristDialActor> It(World); It;)
 	{
 		return *It;
 	}
@@ -399,6 +399,10 @@ void AMemoryRoomWristDialActor::CloseDial()
 	}
 	bOpen = false;
 	HoveredCardIndex = INDEX_NONE;
+	for (FDialCard& Card : Cards)
+	{
+		Card.Caption->SetTextRenderColor(InkColor.ToFColor(true));
+	}
 	SetCardsInteractive(false);
 	RefreshCaptions();
 }
@@ -646,7 +650,7 @@ AMemoryRoomSkyDomeActor* AMemoryRoomWristDialActor::ResolveSkyDome()
 	{
 		if (UWorld* World = GetWorld())
 		{
-			for (TActorIterator<AMemoryRoomSkyDomeActor> It(World); It; ++It)
+			for (TActorIterator<AMemoryRoomSkyDomeActor> It(World); It;)
 			{
 				CachedSkyDome = *It;
 				break;
@@ -662,7 +666,7 @@ AMemoryRoomMenuActor* AMemoryRoomWristDialActor::ResolveMenu()
 	{
 		if (UWorld* World = GetWorld())
 		{
-			for (TActorIterator<AMemoryRoomMenuActor> It(World); It; ++It)
+			for (TActorIterator<AMemoryRoomMenuActor> It(World); It;)
 			{
 				CachedMenu = *It;
 				break;
@@ -678,7 +682,7 @@ AMemoryRoomManager* AMemoryRoomWristDialActor::ResolveManager()
 	{
 		if (UWorld* World = GetWorld())
 		{
-			for (TActorIterator<AMemoryRoomManager> It(World); It; ++It)
+			for (TActorIterator<AMemoryRoomManager> It(World); It;)
 			{
 				CachedManager = *It;
 				break;

@@ -121,11 +121,23 @@ void UMemoryRoomSpaceSubsystem::PlayDip(float OutSeconds, float InSeconds, TFunc
 {
 	if (IsSwitching())
 	{
-		// Already dark or going dark: run the callback at the darkest point of this switch
-		// rather than stacking a second fade on top.
-		if (OnDark)
+		// Going dark already: run the callback at the darkest point of this fade too, rather
+		// than stacking a second fade. Past that point the jump would show, so drop it.
+		if (OnDark && Phase == EPhase::FadingOut)
 		{
-			OnDark();
+			if (PendingDarkCallback)
+			{
+				TFunction<void()> Earlier = MoveTemp(PendingDarkCallback);
+				PendingDarkCallback = [Earlier = MoveTemp(Earlier), Later = MoveTemp(OnDark)]()
+				{
+					Earlier();
+					Later();
+				};
+			}
+			else
+			{
+				PendingDarkCallback = MoveTemp(OnDark);
+			}
 		}
 		return;
 	}

@@ -38,7 +38,7 @@ void AMemoryRoomManager::SetUpSpaces()
 		if (AMemoryRoomHallwayActor* Hall = AMemoryRoomHallwayActor::FindOrSpawn(GetWorld(), HallwayActorClass))
 		{
 			HallwayActor = Hall;
-			Hall->WallHalfWidthCm = HallwayWallHalfWidthCm;
+			Hall->SetWallHalfWidth(HallwayWallHalfWidthCm);
 			Hall->SetHallVisible(false);
 		}
 	}
@@ -112,17 +112,16 @@ void AMemoryRoomManager::EnterHallway()
 
 	// The hall faces wherever you are looking, so you open on the frames without turning.
 	const FVector HallFloor = GetActorLocation() + HallwayWorldOffset;
-	Hall->WallHalfWidthCm = HallwayWallHalfWidthCm;
+	Hall->SetWallHalfWidth(HallwayWallHalfWidthCm);
 	Hall->PlaceAt(HallFloor, HeadRotation.Yaw);
 	Hall->SetHallVisible(true);
 
-	// Keep the pawn the same height above its floor, and the head where it was relative to
-	// the pawn (room-scale tracking puts the head anywhere in the play space), so the head
-	// lands on the hallway's viewer spot.
-	const float PawnAboveFloor = Pawn->GetActorLocation().Z - LocomotionFloorZ;
+	// Stand the pawn on the hallway floor (even if it was floating in the meadow), and keep
+	// the head where it was relative to the pawn (room-scale tracking puts the head anywhere
+	// in the play space), so the head lands on the hallway's viewer spot.
 	FVector HeadToPawn = Pawn->GetActorLocation() - HeadLocation;
 	HeadToPawn.Z = 0.0f;
-	Pawn->SetActorLocation(FVector(HallFloor.X, HallFloor.Y, HallFloor.Z + PawnAboveFloor) + HeadToPawn, false, nullptr, ETeleportType::TeleportPhysics);
+	Pawn->SetActorLocation(FVector(HallFloor.X, HallFloor.Y, HallFloor.Z) + HeadToPawn, false, nullptr, ETeleportType::TeleportPhysics);
 
 	SetMeadowSceneVisible(false);
 	ActiveSpace = EMemoryRoomSpace::Hallway;
