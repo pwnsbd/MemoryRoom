@@ -24,6 +24,7 @@ Requested by Pawan (voice, 2026-12-16): minimal, in the background, with a volum
 - New `EMemoryRoomUserSetting::Music`, label "Music", values Off, 10%..100% in 10% steps, default 50%.
 - Effective volume = `MusicMixLevel` * user fraction. Changing it adjusts the playing component live
   (`AdjustVolume` over ~0.5 s). Off silences but keeps the loop state; setting it back on is audible again.
+- The row lives on the Comfort tab, after Thumbnail Quality.
 - Persisted as float `MusicVolume` (default 0.5) in `UMemoryRoomQualitySaveGame`; an old save loads as 0.5.
 
 ## Out of scope
