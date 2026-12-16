@@ -17,6 +17,7 @@
 #include "MemoryRoomDustActor.h"
 #include "MemoryRoomGroundActor.h"
 #include "MemoryRoomSkyButtonActor.h"
+#include "WristDial/MemoryRoomWristDialActor.h"
 #include "MemoryRoomUIGlass.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "MemoryRoomSkyDomeActor.h"
@@ -597,17 +598,30 @@ void AMemoryRoomManager::BeginPlay()
 	{
 		AMemoryRoomSkyDomeActor::FindOrSpawn(GetWorld(), SkyDomeActorClass);
 	}
-	if (bAutoSpawnSkyButton)
+	if (bUseWristDial)
 	{
-		AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::TimeOfDay, FVector::ZeroVector, SkyButtonActorClass);
+		// The dial does what the three pucks did, so retire any pucks placed in the level for
+		// this play session only; the level itself is untouched.
+		for (TActorIterator<AMemoryRoomSkyButtonActor> It(GetWorld()); It; ++It)
+		{
+			It->Destroy();
+		}
+		AMemoryRoomWristDialActor::FindOrSpawn(GetWorld(), WristDialActorClass);
 	}
-	if (bAutoSpawnSettingsButton)
+	else
 	{
-		AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::Settings, SettingsButtonExtraOffset, SkyButtonActorClass);
-	}
-	if (bAutoSpawnResetPlacementsButton)
-	{
-		AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::ResetPlacements, ResetPlacementsButtonExtraOffset, SkyButtonActorClass);
+		if (bAutoSpawnSkyButton)
+		{
+			AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::TimeOfDay, FVector::ZeroVector, SkyButtonActorClass);
+		}
+		if (bAutoSpawnSettingsButton)
+		{
+			AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::Settings, SettingsButtonExtraOffset, SkyButtonActorClass);
+		}
+		if (bAutoSpawnResetPlacementsButton)
+		{
+			AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::ResetPlacements, ResetPlacementsButtonExtraOffset, SkyButtonActorClass);
+		}
 	}
 	if (bAutoSpawnDust)
 	{

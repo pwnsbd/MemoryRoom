@@ -81,6 +81,7 @@ class AMemoryRoomDustActor;
 class AMemoryRoomGroundActor;
 class AMemoryRoomHallwayActor;
 class AMemoryRoomSkyButtonActor;
+class AMemoryRoomWristDialActor;
 class AMemoryRoomSkyDomeActor;
 class UAudioComponent;
 class USoundBase;
@@ -695,6 +696,14 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Sky")
 	TSubclassOf<AMemoryRoomSkyDomeActor> SkyDomeActorClass;
+
+	// One wrist dial with photo-paper cards in place of the three wrist pucks. When on, the
+	// puck settings below are ignored and any pucks placed in the level are removed at play.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Wrist Dial")
+	bool bUseWristDial = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Wrist Dial")
+	TSubclassOf<AMemoryRoomWristDialActor> WristDialActorClass;
 
 	// Spawns the wrist-mounted time-of-day button if the level does not already contain one.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Sky")

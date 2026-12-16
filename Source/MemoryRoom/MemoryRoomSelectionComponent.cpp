@@ -26,7 +26,7 @@
 #include "MemoryPhotoActor.h"
 #include "MemoryPanoramaActor.h"
 #include "MemoryRoomMenuActor.h"
-#include "MemoryRoomSkyButtonActor.h"
+#include "MemoryRoomPressable.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -228,18 +228,18 @@ void UMemoryRoomSelectionComponent::TickComponent(float DeltaTime, ELevelTick Ti
 		return;
 	}
 
-	TickHandInteraction(EMemoryRoomHand::Right, RightPointer, PointerSplineComponent, BeamSplineMeshComponent, HitIndicatorComponent, true, HoveredMenu, HoveredSkyButton, HoveredPhoto);
-	TickHandInteraction(EMemoryRoomHand::Left, LeftAimPointer, LeftPointerSplineComponent, LeftBeamSplineMeshComponent, LeftHitIndicatorComponent, false, LeftHoveredMenu, LeftHoveredSkyButton, LeftHoveredPhoto);
+	TickHandInteraction(EMemoryRoomHand::Right, RightPointer, PointerSplineComponent, BeamSplineMeshComponent, HitIndicatorComponent, true, HoveredMenu, HoveredPressable, HoveredPhoto);
+	TickHandInteraction(EMemoryRoomHand::Left, LeftAimPointer, LeftPointerSplineComponent, LeftBeamSplineMeshComponent, LeftHitIndicatorComponent, false, LeftHoveredMenu, LeftHoveredPressable, LeftHoveredPhoto);
 
 	if (AMemoryRoomManager* Manager = ResolveMemoryRoomManager())
 	{
 		// Pointing at either piece of UI, with either hand, should not also spin the gallery.
-		const bool bEitherHandOnUI = HoveredMenu.IsValid() || HoveredSkyButton.IsValid() || LeftHoveredMenu.IsValid() || LeftHoveredSkyButton.IsValid();
+		const bool bEitherHandOnUI = HoveredMenu.IsValid() || HoveredPressable.IsValid() || LeftHoveredMenu.IsValid() || LeftHoveredPressable.IsValid();
 		Manager->SetGalleryScrollSuppressed(bEitherHandOnUI);
 	}
 }
 
-AMemoryPhotoActor* UMemoryRoomSelectionComponent::TickHandInteraction(EMemoryRoomHand Hand, USceneComponent* Pointer, USplineComponent* Spline, USplineMeshComponent* Beam, UStaticMeshComponent* HitIndicator, bool bAllowHmdFallback, TWeakObjectPtr<AMemoryRoomMenuActor>& HoveredMenuRef, TWeakObjectPtr<AMemoryRoomSkyButtonActor>& HoveredSkyButtonRef, TWeakObjectPtr<AMemoryPhotoActor>& HoveredPhotoRef)
+AMemoryPhotoActor* UMemoryRoomSelectionComponent::TickHandInteraction(EMemoryRoomHand Hand, USceneComponent* Pointer, USplineComponent* Spline, USplineMeshComponent* Beam, UStaticMeshComponent* HitIndicator, bool bAllowHmdFallback, TWeakObjectPtr<AMemoryRoomMenuActor>& HoveredMenuRef, TWeakObjectPtr<AActor>& HoveredPressableRef, TWeakObjectPtr<AMemoryPhotoActor>& HoveredPhotoRef)
 {
 	if (!Pointer)
 	{
@@ -249,11 +249,11 @@ AMemoryPhotoActor* UMemoryRoomSelectionComponent::TickHandInteraction(EMemoryRoo
 			HoveredMenuRef->SetHoveredComponent(nullptr);
 			HoveredMenuRef.Reset();
 		}
-		if (HoveredSkyButtonRef.IsValid())
+		if (IMemoryRoomPressable* Pressable = Cast<IMemoryRoomPressable>(HoveredPressableRef.Get()))
 		{
-			HoveredSkyButtonRef->SetHovered(false);
-			HoveredSkyButtonRef.Reset();
+			Pressable->SetPressableHover(nullptr);
 		}
+		HoveredPressableRef.Reset();
 		UpdatePointerVisual(Spline, Beam, HitIndicator, FVector::ZeroVector, FVector::ZeroVector, false, false, false, false);
 		return nullptr;
 	}
@@ -268,7 +268,7 @@ AMemoryPhotoActor* UMemoryRoomSelectionComponent::TickHandInteraction(EMemoryRoo
 	FHitResult Hit;
 	AMemoryPhotoActor* HitPhoto = nullptr;
 	AMemoryRoomMenuActor* HitMenu = nullptr;
-	AMemoryRoomSkyButtonActor* HitSkyButton = nullptr;
+	AActor* HitPressable = nullptr;
 	if (UWorld* World = GetWorld())
 	{
 		World->LineTraceSingleByChannel(Hit, Start, TraceEnd, ECC_Visibility, QueryParams);
@@ -277,12 +277,12 @@ AMemoryPhotoActor* UMemoryRoomSelectionComponent::TickHandInteraction(EMemoryRoo
 		{
 			HitMenu = nullptr;
 		}
-		HitSkyButton = HitMenu ? nullptr : Cast<AMemoryRoomSkyButtonActor>(Hit.GetActor());
-		if (HitSkyButton && !HitSkyButton->IsButtonComponent(Hit.GetComponent()))
+		const IMemoryRoomPressable* Pressable = HitMenu ? nullptr : Cast<IMemoryRoomPressable>(Hit.GetActor());
+		if (Pressable && Pressable->IsPressableComponent(Hit.GetComponent()))
 		{
-			HitSkyButton = nullptr;
+			HitPressable = Hit.GetActor();
 		}
-		HitPhoto = (HitMenu || HitSkyButton) ? nullptr : Cast<AMemoryPhotoActor>(Hit.GetActor());
+		HitPhoto = (HitMenu || HitPressable) ? nullptr : Cast<AMemoryPhotoActor>(Hit.GetActor());
 
 #if !UE_BUILD_SHIPPING
 		if (bDebugTrace)
@@ -300,17 +300,17 @@ AMemoryPhotoActor* UMemoryRoomSelectionComponent::TickHandInteraction(EMemoryRoo
 
 	const bool bBlockingHit = Hit.bBlockingHit;
 	const bool bValidMenuHit = HitMenu != nullptr && bBlockingHit;
-	const bool bValidSkyButtonHit = HitSkyButton != nullptr && bBlockingHit && !bValidMenuHit;
-	const bool bValidPhotoHit = HitPhoto != nullptr && bBlockingHit && !bValidMenuHit && !bValidSkyButtonHit;
+	const bool bValidPressableHit = HitPressable != nullptr && bBlockingHit && !bValidMenuHit;
+	const bool bValidPhotoHit = HitPhoto != nullptr && bBlockingHit && !bValidMenuHit && !bValidPressableHit;
 	const FVector PointerEnd = bBlockingHit ? Hit.ImpactPoint : TraceEnd;
 	const bool bPointerIsCamera = bAllowHmdFallback && Pointer == ResolveCameraComponent();
-	// Suppress the hit indicator on the sky button: the sphere is wider than the puck and
-	// would engulf it, and the puck's own hover highlight already reads as feedback.
-	const bool bShowHitIndicator = bBlockingHit && !bValidSkyButtonHit;
+	// Suppress the hit indicator on wrist controls: the sphere is wider than a puck or card
+	// and would engulf it, and the control's own hover highlight already reads as feedback.
+	const bool bShowHitIndicator = bBlockingHit && !bValidPressableHit;
 	// The menu board's press targets are 4 cm square - the photo-sized spark swallows one
 	// whole, so it shrinks to MenuHitIndicatorRadius whenever the trace is on the board.
 	const float IndicatorRadiusScale = bValidMenuHit ? FMath::Clamp(MenuHitIndicatorRadius / FMath::Max(TipSparkRadius, 0.1f), 0.05f, 1.0f) : 1.0f;
-	UpdatePointerVisual(Spline, Beam, HitIndicator, Start, PointerEnd, bValidPhotoHit || bValidMenuHit || bValidSkyButtonHit, bShowHitIndicator, !bPointerIsCamera, bPointerIsCamera, IndicatorRadiusScale);
+	UpdatePointerVisual(Spline, Beam, HitIndicator, Start, PointerEnd, bValidPhotoHit || bValidMenuHit || bValidPressableHit, bShowHitIndicator, !bPointerIsCamera, bPointerIsCamera, IndicatorRadiusScale);
 
 	if (HoveredMenuRef.IsValid() && HoveredMenuRef.Get() != HitMenu)
 	{
@@ -322,14 +322,18 @@ AMemoryPhotoActor* UMemoryRoomSelectionComponent::TickHandInteraction(EMemoryRoo
 		HoveredMenuRef->SetHoveredComponent(Hit.GetComponent());
 	}
 
-	if (HoveredSkyButtonRef.IsValid() && HoveredSkyButtonRef.Get() != HitSkyButton)
+	if (HoveredPressableRef.IsValid() && HoveredPressableRef.Get() != HitPressable)
 	{
-		HoveredSkyButtonRef->SetHovered(false);
+		if (IMemoryRoomPressable* Previous = Cast<IMemoryRoomPressable>(HoveredPressableRef.Get()))
+		{
+			Previous->SetPressableHover(nullptr);
+		}
 	}
-	HoveredSkyButtonRef = bValidSkyButtonHit ? HitSkyButton : nullptr;
-	if (HoveredSkyButtonRef.IsValid())
+	HoveredPressableRef = bValidPressableHit ? HitPressable : nullptr;
+	if (IMemoryRoomPressable* Current = Cast<IMemoryRoomPressable>(HoveredPressableRef.Get()))
 	{
-		HoveredSkyButtonRef->SetHovered(true);
+		// The component, not just the actor: the dial has several cards.
+		Current->SetPressableHover(Hit.GetComponent());
 	}
 
 	UpdateHoveredPhoto(HoveredPhotoRef, bValidPhotoHit ? HitPhoto : nullptr, Start);
@@ -387,7 +391,7 @@ void UMemoryRoomSelectionComponent::ActivateHoveredPhoto(EMemoryRoomHand Hand)
 
 	const bool bIsLeft = Hand == EMemoryRoomHand::Left;
 	TWeakObjectPtr<AMemoryRoomMenuActor>& HoveredMenuRef = bIsLeft ? LeftHoveredMenu : HoveredMenu;
-	TWeakObjectPtr<AMemoryRoomSkyButtonActor>& HoveredSkyButtonRef = bIsLeft ? LeftHoveredSkyButton : HoveredSkyButton;
+	TWeakObjectPtr<AActor>& HoveredPressableRef = bIsLeft ? LeftHoveredPressable : HoveredPressable;
 	TWeakObjectPtr<AMemoryPhotoActor>& HoveredPhotoRef = bIsLeft ? LeftHoveredPhoto : HoveredPhoto;
 
 	if (AMemoryRoomMenuActor* Menu = HoveredMenuRef.Get())
@@ -398,9 +402,9 @@ void UMemoryRoomSelectionComponent::ActivateHoveredPhoto(EMemoryRoomHand Hand)
 		}
 	}
 
-	if (AMemoryRoomSkyButtonActor* SkyButton = HoveredSkyButtonRef.Get())
+	if (IMemoryRoomPressable* Pressable = Cast<IMemoryRoomPressable>(HoveredPressableRef.Get()))
 	{
-		if (SkyButton->PressButton())
+		if (Pressable->PressPressable())
 		{
 			return;
 		}
@@ -463,10 +467,10 @@ void UMemoryRoomSelectionComponent::GrabHoveredPhoto(EMemoryRoomHand Hand)
 
 	const bool bIsLeft = Hand == EMemoryRoomHand::Left;
 	TWeakObjectPtr<AMemoryRoomMenuActor>& HoveredMenuRef = bIsLeft ? LeftHoveredMenu : HoveredMenu;
-	TWeakObjectPtr<AMemoryRoomSkyButtonActor>& HoveredSkyButtonRef = bIsLeft ? LeftHoveredSkyButton : HoveredSkyButton;
+	TWeakObjectPtr<AActor>& HoveredPressableRef = bIsLeft ? LeftHoveredPressable : HoveredPressable;
 	TWeakObjectPtr<AMemoryPhotoActor>& HoveredPhotoRef = bIsLeft ? LeftHoveredPhoto : HoveredPhoto;
 
-	if (HoveredMenuRef.IsValid() || HoveredSkyButtonRef.IsValid())
+	if (HoveredMenuRef.IsValid() || HoveredPressableRef.IsValid())
 	{
 		return;
 	}
