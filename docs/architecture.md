@@ -30,6 +30,9 @@ for each slot instead of doing the maths inline.
    from engine cubes, placed 500 m below the meadow; the pawn moves there while
    the screen is dark. The choice and Still mode are saved in slot
    `MemoryRoomSpace`.
+   A hand-built meadow map can place one `AMemoryRoomMeadowAnchor` (`Space/`): its
+   XY and yaw set where the player stands and faces, and the photo spiral centres
+   there. With no anchor the Manager's own location is used, as before.
 3. **Hallway stepping** (`Space/MemoryRoomManagerSpaces.cpp`). Right stick
    forward or back moves one pair of frames. Movement eases over 0.6 s, or in
    Still mode the frames dissolve to the next pair. Walking and smooth turning
