@@ -7,7 +7,9 @@
 #include "MemoryPhotoActor.h"
 #include "MemoryPhotoSource.h"
 #include "MemoryRoomThemeAsset.h"
+#include "Core/MemoryRoomHallwayLayout.h"
 #include "Core/MemoryRoomSpiralLayout.h"
+#include "Space/MemoryRoomSpaceSubsystem.h"
 #include "TimerManager.h"
 #include "UObject/ObjectPtr.h"
 #include "UObject/StrongObjectPtr.h"
@@ -77,6 +79,7 @@ struct FMemoryRoomAlbum
 class AMemoryRoomMenuActor;
 class AMemoryRoomDustActor;
 class AMemoryRoomGroundActor;
+class AMemoryRoomHallwayActor;
 class AMemoryRoomSkyButtonActor;
 class AMemoryRoomSkyDomeActor;
 class UAudioComponent;
@@ -132,6 +135,66 @@ public:
 	// Flip walk <-> float. Bind to a digital action (left X click) on Triggered.
 	UFUNCTION(BlueprintCallable, Category = "Memory Room|Locomotion")
 	void ToggleFloat();
+
+	// --- Spaces: the meadow and the infinity hallway ---
+	// Which space is showing is owned by UMemoryRoomSpaceSubsystem; the manager follows it.
+
+	UFUNCTION(BlueprintPure, Category = "Memory Room|Space")
+	bool IsInHallway() const { return ActiveSpace == EMemoryRoomSpace::Hallway; }
+
+	// Hallway only: one eased step to the next (+1) or previous (-1) pair of frames. The
+	// scroll stick calls this once per push; a menu or Blueprint can call it directly.
+	UFUNCTION(BlueprintCallable, Category = "Memory Room|Hallway")
+	void StepHallway(int32 Direction);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Space")
+	bool bAutoSpawnHallway = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Space")
+	TSubclassOf<AMemoryRoomHallwayActor> HallwayActorClass;
+
+	// Where the hallway is built, relative to this manager. Far below the meadow, so none of
+	// the level's own art can show inside it. You are moved there while the view is dark, so
+	// the move is never seen.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Hallway")
+	FVector HallwayWorldOffset = FVector(0.0f, 0.0f, -50000.0f);
+
+	// Size of each photo on the hallway walls, on top of the photo actor's own display size.
+	// Every frame is the same scale here: a gallery hang reads calmer than the meadow's mix.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Hallway", meta = (ClampMin = "0.05"))
+	float HallwayPhotoScale = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Hallway", meta = (ClampMin = "0"))
+	float HallwayFrameCenterHeightCm = 135.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Hallway", meta = (ClampMin = "100"))
+	float HallwayWallHalfWidthCm = 240.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Hallway", meta = (ClampMin = "0"))
+	float HallwayFrameGapCm = 70.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Hallway", meta = (ClampMin = "50"))
+	float HallwayFirstFrameDistanceCm = 230.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Hallway", meta = (ClampMin = "0", ClampMax = "45"))
+	float HallwayToeInDegrees = 12.0f;
+
+	// How long one step takes. The motion eases in and out with no overshoot, and never runs
+	// on by itself after the step ends.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Hallway", meta = (ClampMin = "0.2", ClampMax = "2.0"))
+	float HallwayStepSeconds = 0.6f;
+
+	// Still mode: frames dissolve to the next stop instead of sliding. These are the dip
+	// times; the slide is skipped entirely.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Hallway", meta = (ClampMin = "0.05"))
+	float HallwayStillFadeOutSeconds = 0.18f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Hallway", meta = (ClampMin = "0.05"))
+	float HallwayStillFadeInSeconds = 0.25f;
+
+	// By default pushing the scroll stick forward walks the frames toward you (next photos).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Hallway")
+	bool bInvertHallwaySteps = false;
 
 	UFUNCTION(BlueprintCallable, Category = "Memory Room|Navigation")
 	void ResetGalleryScroll();
@@ -800,6 +863,7 @@ private:
 		bool bVisible = false;
 		bool bInteractive = false;
 	};
+	static FPhotoViewingState MakeViewingState(const FMemoryRoomLayoutSlot& Slot);
 
 	FVector GetHelixCenterLocation() const;
 	void RefreshCachedHelixCenterLocation();
@@ -857,6 +921,21 @@ private:
 	void AddMoveYInput(float Value);
 	void TickLocomotion(float DeltaSeconds);
 	void TickTurn(float DeltaSeconds);
+
+	// --- Spaces (implemented in Space/MemoryRoomManagerSpaces.cpp) ---
+	void SetUpSpaces();
+	UFUNCTION()
+	void HandleSpaceChanged(EMemoryRoomSpace NewSpace, bool bInstant);
+	void ApplySpace(EMemoryRoomSpace Space);
+	void EnterHallway();
+	void LeaveHallway();
+	void SetMeadowSceneVisible(bool bVisible);
+	void TickHallway(float DeltaSeconds, float ScrollInput);
+	void StartHallwayStepTo(int32 Stop);
+	void RebuildHallwayLayout();
+	FMemoryRoomHallwaySettings MakeHallwaySettings() const;
+	float GetHallwayPhotoWidth(int32 LogicalPhotoIndex) const;
+	FTransform BuildHallwayPhotoTransform(const FMemoryRoomLayoutSlot& Slot) const;
 	void ProcessGalleryLoadBatch();
 	void FinishGalleryLoad();
 	bool StartAndroidMediaStoreDiagnosticLoad();
@@ -978,6 +1057,27 @@ private:
 	TArray<float> PhotoAspectRatios;
 	// Where each photo sits along the spiral, in path units. Monotonically increasing.
 	TArray<float> GalleryPathOffsets;
+
+	// --- Hallway state ---
+	EMemoryRoomSpace ActiveSpace = EMemoryRoomSpace::Meadow;
+	FMemoryRoomHallwayLayout HallwayLayout;
+	TWeakObjectPtr<AMemoryRoomHallwayActor> HallwayActor;
+	// Distance the frames have slid down the hall, in cm. Only ever changed by a step.
+	float HallwayScrollCm = 0.0f;
+	float HallwayStepFromCm = 0.0f;
+	float HallwayStepToCm = 0.0f;
+	float HallwayStepElapsed = 0.0f;
+	bool bHallwayStepping = false;
+	int32 HallwayStop = 0;
+	// A push of the stick takes one step; the stick has to come back near centre before the
+	// next push counts. Holding the stick never turns into continuous motion.
+	bool bHallwayStickArmed = true;
+	bool bHallwayLayoutDirty = false;
+	bool bHallwayLayoutStale = true;
+	uint32 HallwayLayoutRevision = 0;
+	// Where the pawn stood in the meadow, to put it back there exactly.
+	FTransform MeadowPawnTransform;
+	bool bHasMeadowPawnTransform = false;
 
 	struct FGalleryTextureEntry
 	{
