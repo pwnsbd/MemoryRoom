@@ -7,6 +7,7 @@
 #include "MemoryPhotoActor.h"
 #include "MemoryPhotoSource.h"
 #include "MemoryRoomThemeAsset.h"
+#include "Core/MemoryRoomSpiralLayout.h"
 #include "TimerManager.h"
 #include "UObject/ObjectPtr.h"
 #include "UObject/StrongObjectPtr.h"
@@ -832,6 +833,8 @@ private:
 	// Cumulative path offset per photo, spaced by each photo's real width. Built once at load.
 	void RebuildGalleryPathOffsets();
 	float GetGalleryPhotoWidth(int32 LogicalPhotoIndex) const;
+	// The Gallery* settings as the core layer's plain struct (see Core/MemoryRoomSpiralLayout.h).
+	FMemoryRoomSpiralSettings MakeSpiralSettings() const;
 	// The virtualized spiral's own shape, decoupled from the Blueprint-tuned helix params.
 	FVector EvaluateGallerySpiralPosition(float PathOffset) const;
 	// Position + facing for a virtualized photo at the given path offset.
