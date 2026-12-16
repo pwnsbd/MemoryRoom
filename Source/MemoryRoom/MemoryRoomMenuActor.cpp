@@ -181,7 +181,7 @@ void AMemoryRoomMenuActor::BuildBoard()
 		{},
 		{ EUS::SpiralTwist, EUS::PhotoSpacing, EUS::PhotosInView, EUS::ScrollSpeed },
 		{ EUS::TimeOfDay, EUS::NightPhotoGlow, EUS::Theme, EUS::DustAmount },
-		{ EUS::Float, EUS::ThumbnailQuality } };
+		{ EUS::Float, EUS::ThumbnailQuality, EUS::Music } };
 	// Board height is fixed to the tallest tab so it does not jump when switching.
 	int32 TallestTabRows = ActionCount;
 	for (const TArray<EUS>& TabList : TabSettings)

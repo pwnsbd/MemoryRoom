@@ -64,6 +64,7 @@ enum class EMemoryRoomUserSetting : uint8
 	Theme,
 	Float,
 	PhotoAlbum,
+	Music,
 	Count UMETA(Hidden)
 };
 
@@ -84,6 +85,7 @@ class AMemoryRoomSkyButtonActor;
 class AMemoryRoomWristDialActor;
 class AMemoryRoomSkyDomeActor;
 class UAudioComponent;
+class UMemoryRoomMusicPlayer;
 class USoundBase;
 
 UCLASS()
@@ -1178,6 +1180,15 @@ private:
 	// manager needs no scene root; torn down and respawned when the theme changes.
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> AmbientAudioComponent;
+
+	// Background-music playlist (tracks, fades, gaps are edited on this component). Started in
+	// BeginPlay once the saved Music volume is known.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Audio|Music", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMemoryRoomMusicPlayer> MusicPlayer;
+
+	// The user's Music setting as a 0..1 fraction in 10% steps (0 = Off). Saved with the other
+	// settings-panel values.
+	float MusicVolume = 0.5f;
 
 	// The theme actually in effect after ApplyTheme resolved authored-vs-built-in.
 	UPROPERTY(Transient)

@@ -55,6 +55,10 @@ public:
 	UPROPERTY(BlueprintReadWrite, Category = "Memory Room|Settings")
 	EMemoryRoomMoteStyle ParticleStyle = EMemoryRoomMoteStyle::Dust;
 
+	// Background-music volume fraction (0 = Off, 10% steps). Old saves lack the field and load as 0.5.
+	UPROPERTY(BlueprintReadWrite, Category = "Memory Room|Settings")
+	float MusicVolume = 0.5f;
+
 	// Which album the gallery shows: MediaStore bucket id on Android, folder path on PC.
 	// "@all" means All photos; an empty value means no explicit choice in new saves.
 	UPROPERTY(BlueprintReadWrite, Category = "Memory Room|Settings")

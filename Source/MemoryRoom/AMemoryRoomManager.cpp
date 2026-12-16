@@ -9,6 +9,7 @@
 #include "AndroidMediaStorePhotoSource.h"
 #endif
 
+#include "Audio/MemoryRoomMusicPlayer.h"
 #include "Components/AudioComponent.h"
 #include "Components/InputComponent.h"
 #include "Engine/World.h"
@@ -58,6 +59,8 @@ FRotator MakeUprightLookAtRotation(const FVector& FromLocation, const FVector& L
 AMemoryRoomManager::AMemoryRoomManager()
 {
 	PrimaryActorTick.bCanEverTick = true;
+
+	MusicPlayer = CreateDefaultSubobject<UMemoryRoomMusicPlayer>(TEXT("MusicPlayer"));
 
 	NumberOfPhotos = 8;
 	Radius = 500.0f;
@@ -648,6 +651,13 @@ void AMemoryRoomManager::BeginPlay()
 
 	// Restore the player's saved settings-panel choices and push them into the world.
 	ApplyUserSettings();
+
+	// Background music starts once the saved Music volume is known.
+	if (MusicPlayer)
+	{
+		MusicPlayer->SetUserVolume(MusicVolume);
+		MusicPlayer->StartPlaylist();
+	}
 	#if PLATFORM_ANDROID
 	// Let the first-run folder browser appear before Android asks for photo access.
 	if (bHasPhotoSourceChoice) RefreshAlbumList();
@@ -1790,6 +1800,11 @@ void AMemoryRoomManager::GetUserSettingParts(EMemoryRoomUserSetting Setting, FTe
 		return Row(TEXT("Particles"), ParticleStyle == EMemoryRoomMoteStyle::Leaf ? TEXT("Leaves") : TEXT("Dust"));
 	case EMemoryRoomUserSetting::Float:
 		return Row(TEXT("Float"), bFloatEnabled ? TEXT("On") : TEXT("Off"));
+	case EMemoryRoomUserSetting::Music:
+	{
+		const int32 Tenths = FMath::Clamp(FMath::RoundToInt(MusicVolume * 10.0f), 0, 10);
+		return Row(TEXT("Music"), Tenths == 0 ? FString(TEXT("Off")) : FString::Printf(TEXT("%d%%"), Tenths * 10));
+	}
 	case EMemoryRoomUserSetting::PhotoAlbum:
 	{
 		FString ActiveId = SelectedAlbumId;
@@ -1861,6 +1876,9 @@ void AMemoryRoomManager::AdjustUserSetting(EMemoryRoomUserSetting Setting, int32
 	case EMemoryRoomUserSetting::Float:
 		bFloatEnabled = !bFloatEnabled;
 		break;
+	case EMemoryRoomUserSetting::Music:
+		MusicVolume = FMath::Clamp(FMath::RoundToInt(MusicVolume * 10.0f) + FMath::RoundToInt(Step), 0, 10) / 10.0f;
+		break;
 	case EMemoryRoomUserSetting::PhotoAlbum:
 	{
 		// The row previews a source; the separate USE PHOTO FOLDER action commits it.
@@ -1921,6 +1939,12 @@ void AMemoryRoomManager::PushUserSettingToWorld(EMemoryRoomUserSetting Setting, 
 			Dust->SetMoteStyle(ParticleStyle);
 		}
 		break;
+	case EMemoryRoomUserSetting::Music:
+		if (MusicPlayer)
+		{
+			MusicPlayer->SetUserVolume(MusicVolume);
+		}
+		break;
 	default:
 		break;
 	}
@@ -1944,6 +1968,7 @@ void AMemoryRoomManager::ApplyUserSettings()
 				: !Save->PhotoAlbumId.IsEmpty();
 			// The app always uses Hearth, so a saved ThemeId (e.g. the retired Void) is ignored.
 			ParticleStyle = Save->ParticleStyle;
+			MusicVolume = FMath::Clamp(Save->MusicVolume, 0.0f, 1.0f);
 		}
 	}
 
@@ -1969,6 +1994,7 @@ void AMemoryRoomManager::SaveUserSettings() const
 	Save->DustAmountLevel = DustAmountLevel;
 	Save->ThemeId = EMemoryRoomThemeId::Hearth;
 	Save->ParticleStyle = ParticleStyle;
+	Save->MusicVolume = MusicVolume;
 	Save->PhotoAlbumId = SelectedAlbumId;
 	Save->bHasPhotoSourceChoice = bHasPhotoSourceChoice;
 	Save->PhotoSourceChoiceVersion = 1;
