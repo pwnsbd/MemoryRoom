@@ -5,7 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Subsystems/WorldSubsystem.h"
-#include "MemoryRoomPressable.h"
+#include "Interaction/MemoryRoomPressable.h"
 #include "MemoryRoomMenuTableActor.generated.h"
 
 class UBoxComponent;

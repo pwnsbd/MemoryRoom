@@ -4,7 +4,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "MemoryRoomMenuActor.h"
+#include "Menu/MemoryRoomMenuActor.h"
 
 // Spec: docs/contracts/image-viewing.md V4. The menu cannot be built without a world, so this
 // tests the folder window's state logic (FMemoryRoomMenuFolderState), which the menu actor uses.

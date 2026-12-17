@@ -2,7 +2,7 @@
 
 #include "Flow/MemoryRoomFirstRunActor.h"
 
-#include "AMemoryRoomManager.h"
+#include "App/AMemoryRoomManager.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -17,8 +17,8 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
-#include "MemoryRoomMenuActor.h"
-#include "MemoryRoomSelectionComponent.h"
+#include "Menu/MemoryRoomMenuActor.h"
+#include "Interaction/MemoryRoomSelectionComponent.h"
 #include "Shared/MemoryRoomOvernightTypes.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"

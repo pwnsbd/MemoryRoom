@@ -7,8 +7,8 @@
 #include "Engine/GameInstance.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/PackageName.h"
-#include "Space/MemoryRoomSpaceSubsystem.h"
-#include "Space/MemoryRoomTravelSubsystem.h"
+#include "Spaces/MemoryRoomSpaceSubsystem.h"
+#include "Spaces/MemoryRoomTravelSubsystem.h"
 
 // These tests drive the real space and travel subsystems without a world: dark holds, the watchdog
 // and the startup decision all run; only spawning the fade card and OpenLevel need a world and are

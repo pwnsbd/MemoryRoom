@@ -6,7 +6,7 @@
 
 #include "Engine/DataTable.h"
 #include "Feedback/MemoryRoomFeedbackSubsystem.h"
-#include "MemoryRoomThemeAsset.h"
+#include "Spaces/MemoryRoomThemeAsset.h"
 #include "Sound/SoundWave.h"
 
 // These tests drive the real subsystem object without a world: the decision logic (row lookup,

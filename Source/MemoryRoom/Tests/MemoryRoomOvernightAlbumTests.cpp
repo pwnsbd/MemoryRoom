@@ -4,7 +4,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "Album/MemoryRoomAlbumLayout.h"
+#include "Layout/MemoryRoomAlbumLayout.h"
 
 namespace
 {

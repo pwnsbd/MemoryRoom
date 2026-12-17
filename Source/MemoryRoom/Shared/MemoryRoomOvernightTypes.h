@@ -8,7 +8,7 @@
 #include "CoreMinimal.h"
 #include "InputCoreTypes.h"
 #include "Engine/DataTable.h"
-#include "Space/MemoryRoomSpaceSubsystem.h"
+#include "Spaces/MemoryRoomSpaceSubsystem.h"
 #include "MemoryRoomOvernightTypes.generated.h"
 
 class USoundBase;
