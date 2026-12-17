@@ -461,7 +461,7 @@ AMemoryRoomMenuActor* AMemoryRoomSkyButtonActor::ResolveSettingsMenu()
 	return CachedSettingsMenu.Get();
 }
 
-bool AMemoryRoomSkyButtonActor::PressButton()
+bool AMemoryRoomSkyButtonActor::PressButton(bool bPlayHaptic)
 {
 	// Debounce: a controller that reports the trigger as held would otherwise call this
 	// every frame and strobe the panel.
@@ -508,7 +508,7 @@ bool AMemoryRoomSkyButtonActor::PressButton()
 		}
 	}
 
-	if (bHandled && PressHapticEffect)
+	if (bHandled && bPlayHaptic && PressHapticEffect)
 	{
 		if (UWorld* World = GetWorld())
 		{

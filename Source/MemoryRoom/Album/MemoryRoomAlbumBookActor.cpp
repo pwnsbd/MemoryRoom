@@ -269,7 +269,7 @@ const FMemoryRoomAlbumLayout* AMemoryRoomAlbumBookActor::ResolveLayout()
 		}
 	}
 
-	const int32 Count = Manager ? Manager->GetPhotoCount() : 0;
+	const int32 Count = Manager ? Manager->GetAlbumPhotoCount() : 0;
 	if (!OwnLayout.IsValid() || OwnLayoutPhotoCount != Count)
 	{
 		OwnLayout = MakeShared<FMemoryRoomAlbumLayout>();
@@ -316,10 +316,32 @@ void AMemoryRoomAlbumBookActor::SyncPrints()
 	FTransform BookWorld = GetActorTransform();
 	BookWorld.SetScale3D(FVector::OneVector);
 
-	for (TActorIterator<AMemoryPhotoActor> It(World); It; ++It)
+	AMemoryRoomManager* Manager = ResolveManager();
+	if (!Manager)
 	{
-		AMemoryPhotoActor* Photo = *It;
-		const FMemoryRoomAlbumPlacement* Placement = Layout->GetPlacement(Photo->GetAssignedPhotoIndex());
+		return;
+	}
+
+	// The open spread first (it gets pool actors first), then a queued turn's target and the
+	// spreads either side, so their textures are loaded before the page turns.
+	WantedPhotos.Reset();
+	const int32 WantedSpreads[] = { OpenSpread, bTurning ? TurnTo : OpenSpread, TargetSpread, OpenSpread + 1, OpenSpread - 1 };
+	for (int32 SpreadIdx = 0; SpreadIdx < UE_ARRAY_COUNT(WantedSpreads); ++SpreadIdx)
+	{
+		int32 First = 0;
+		int32 Last = -1;
+		Layout->GetSpreadPhotoRange(WantedSpreads[SpreadIdx], First, Last);
+		for (int32 Index = First; Index <= Last; ++Index)
+		{
+			WantedPhotos.AddUnique(Index);
+		}
+	}
+	Manager->SetAlbumWantedPhotos(this, WantedPhotos);
+
+	for (const int32 WantedIndex : WantedPhotos)
+	{
+		AMemoryPhotoActor* Photo = Manager->GetAlbumPrintForPhoto(WantedIndex);
+		const FMemoryRoomAlbumPlacement* Placement = Photo ? Layout->GetPlacement(WantedIndex) : nullptr;
 		if (!Placement)
 		{
 			continue;
@@ -368,7 +390,8 @@ void AMemoryRoomAlbumBookActor::SyncPrints()
 		const bool bRightPage = Placement->Centre.X >= 0.0f;
 		const bool bShow = IsPrintVisible(Placement->Spread, bRightPage, OpenSpread, bTurning, TurnFrom, TurnTo, bSwapped);
 		bool& bWasVisible = AppliedVisible.FindOrAdd(Photo, !bShow);
-		if (bWasVisible != bShow)
+		// The manager hides prints it recycles, so the actor's own state counts too.
+		if (bWasVisible != bShow || Photo->IsHidden() == bShow)
 		{
 			Photo->ApplyViewingWindowState(bShow ? 1.0f : 0.0f, 1.0f, bShow);
 			bWasVisible = bShow;

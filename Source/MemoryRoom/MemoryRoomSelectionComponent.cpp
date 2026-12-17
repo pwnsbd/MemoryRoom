@@ -27,6 +27,7 @@
 #include "MemoryPanoramaActor.h"
 #include "MemoryRoomMenuActor.h"
 #include "MemoryRoomPressable.h"
+#include "MemoryRoomSkyButtonActor.h"
 #include "UObject/ConstructorHelpers.h"
 
 #include "HAL/IConsoleManager.h"
@@ -105,18 +106,41 @@ struct FMemoryRoomSelectionOvernightState
 	}
 
 	// Point + pinch: the hovered print goes into the hand through the print API. One print at a time;
-	// bare hands do not join the two-hand pinch, and a pinch on the menu or a wrist control does nothing.
+	// bare hands do not join the two-hand pinch. A pinch on the menu or a wrist control presses it as a
+	// controller trigger does (one pinch edge = one press), with its sound but no haptic.
 	static void GrabWithHand(UMemoryRoomSelectionComponent& C, EMemoryRoomHand Hand)
 	{
-		if (C.GrabbedPhoto.IsValid())
-		{
-			return;
-		}
 		const bool bIsLeft = Hand == EMemoryRoomHand::Left;
 		TWeakObjectPtr<AMemoryRoomMenuActor>& HoveredMenuRef = bIsLeft ? C.LeftHoveredMenu : C.HoveredMenu;
 		TWeakObjectPtr<AActor>& HoveredPressableRef = bIsLeft ? C.LeftHoveredPressable : C.HoveredPressable;
 		TWeakObjectPtr<AMemoryPhotoActor>& HoveredPhotoRef = bIsLeft ? C.LeftHoveredPhoto : C.HoveredPhoto;
-		if (HoveredMenuRef.IsValid() || HoveredPressableRef.IsValid())
+		// Only a hand that drives this pointer presses UI here; a controller on the other hand keeps today's no-op.
+		const bool bHandPointer = C.HasPointerOverride(Hand);
+		if (AMemoryRoomMenuActor* Menu = HoveredMenuRef.Get())
+		{
+			if (bHandPointer)
+			{
+				Menu->PressHoveredButton(/*bPlayHaptic*/ false);
+			}
+			return;
+		}
+		if (AActor* PressableActor = bHandPointer ? HoveredPressableRef.Get() : nullptr)
+		{
+			if (AMemoryRoomSkyButtonActor* WristButton = Cast<AMemoryRoomSkyButtonActor>(PressableActor))
+			{
+				WristButton->PressButton(/*bPlayHaptic*/ false);
+			}
+			else if (IMemoryRoomPressable* Pressable = Cast<IMemoryRoomPressable>(PressableActor))
+			{
+				Pressable->PressPressable();
+			}
+			return;
+		}
+		if (HoveredPressableRef.IsValid())
+		{
+			return;
+		}
+		if (C.GrabbedPhoto.IsValid())
 		{
 			return;
 		}

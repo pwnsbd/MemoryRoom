@@ -176,6 +176,9 @@ private:
 	TMap<TWeakObjectPtr<AMemoryPhotoActor>, FTransform> AppliedHome;
 	TMap<TWeakObjectPtr<AMemoryPhotoActor>, bool> AppliedVisible;
 
+	// Photos on the open spread, then the spreads either side; handed to the manager each sync.
+	TArray<int32> WantedPhotos;
+
 	const UPrimitiveComponent* HoveredCorner = nullptr;
 
 	int32 OpenSpread = 0;

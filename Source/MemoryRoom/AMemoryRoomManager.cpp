@@ -5,6 +5,7 @@
 #include "MemoryRoom.h"
 #include "Core/MemoryRoomSpiralLayout.h"
 #include "Space/MemoryRoomMeadowAnchor.h"
+#include "Album/MemoryRoomAlbumBookActor.h"
 
 #if PLATFORM_ANDROID
 #include "AndroidMediaStorePhotoSource.h"
@@ -904,6 +905,16 @@ void AMemoryRoomManager::Tick(float DeltaTime)
 	if (bInHallway)
 	{
 		TickHallway(DeltaTime, ScrollInputAmount + HeldScrollInputAmount);
+		ScrollInputAmount = 0.0f;
+	}
+	else if (IsAlbumBookPlacing())
+	{
+		// The Album Room has no gallery to scroll: the stick turns pages. The book folds a held
+		// stick into one turn (it re-arms only once the stick is back near centre).
+		if (AMemoryRoomAlbumBookActor* Book = Cast<AMemoryRoomAlbumBookActor>(AlbumBookOwner.Get()))
+		{
+			Book->HandleStickInput(ScrollInputAmount + HeldScrollInputAmount);
+		}
 		ScrollInputAmount = 0.0f;
 	}
 	else
@@ -3753,6 +3764,13 @@ void AMemoryRoomManager::EnsurePhotoPoolSize()
 
 void AMemoryRoomManager::LayoutSpawnedPhotos()
 {
+	// In the Album Room the book places every print; this pass only manages textures there.
+	if (IsAlbumBookPlacing())
+	{
+		LayoutAlbumPrints();
+		return;
+	}
+
 	if (UseVirtualizedGallery())
 	{
 		LayoutVirtualizedGallery();
@@ -4386,8 +4404,135 @@ void AMemoryRoomManager::ProcessVirtualizedExpandedSelection()
 #endif
 }
 
+bool AMemoryRoomManager::IsAlbumBookPlacing() const
+{
+	return ActiveSpace == EMemoryRoomSpace::AlbumRoom && AlbumBookOwner.IsValid();
+}
+
+int32 AMemoryRoomManager::GetAlbumPhotoCount() const
+{
+	return UseVirtualizedGallery() ? GalleryPhotoFiles.Num() : NumberOfPhotos;
+}
+
+void AMemoryRoomManager::SetAlbumWantedPhotos(AActor* Book, const TArray<int32>& PhotoIndices)
+{
+	AlbumBookOwner = Book;
+	if (AlbumWantedPhotos == PhotoIndices)
+	{
+		return;
+	}
+	AlbumWantedPhotos = PhotoIndices;
+	AlbumWantedSet.Reset();
+	AlbumWantedSet.Append(PhotoIndices);
+	// Runs the layout pass so prints that left the wanted set are hidden and released.
+	bHasPendingPhotoTextures = true;
+}
+
+AMemoryPhotoActor* AMemoryRoomManager::GetAlbumPrintForPhoto(int32 PhotoIndex)
+{
+	if (PhotoIndex < 0 || PhotoIndex >= GetAlbumPhotoCount())
+	{
+		return nullptr;
+	}
+	const bool bVirtual = UseVirtualizedGallery();
+	if (bVirtual)
+	{
+		EnsureGalleryPool();
+	}
+
+	AMemoryPhotoActor* Found = nullptr;
+	AMemoryPhotoActor* Free = nullptr;
+	for (const TObjectPtr<AMemoryPhotoActor>& PhotoPtr : SpawnedPhotos)
+	{
+		AMemoryPhotoActor* Photo = PhotoPtr.Get();
+		if (!Photo)
+		{
+			continue;
+		}
+		if (Photo->GetAssignedPhotoIndex() == PhotoIndex)
+		{
+			Found = Photo;
+			break;
+		}
+		// A free actor: at home, not open or placed, and not showing a photo the book wants.
+		if (!Free && bVirtual && !Photo->IsExpanded() && !Photo->IsPlacedInWorld()
+			&& Photo->GetPrintState() == EMemoryRoomPrintState::Home && !AlbumWantedSet.Contains(Photo->GetAssignedPhotoIndex()))
+		{
+			Free = Photo;
+		}
+	}
+	if (!Found && Free)
+	{
+		Found = Free;
+		Found->ApplyViewingWindowState(0.0f, 1.0f, false);
+		Found->AssignPhotoIndex(PhotoIndex);
+		Found->ApplyAspectRatioHint(PhotoAspectRatios.IsValidIndex(PhotoIndex) ? PhotoAspectRatios[PhotoIndex] : 1.0f);
+	}
+	if (Found && bVirtual)
+	{
+		int32 Decodes = 0;
+		ApplyOrQueueGalleryThumbnail(Found, PhotoIndex, Decodes);
+		if (!Found->HasLoadedTexture())
+		{
+			bHasPendingPhotoTextures = true;
+		}
+	}
+	return Found;
+}
+
+void AMemoryRoomManager::LayoutAlbumPrints()
+{
+	if (!UseVirtualizedGallery())
+	{
+		bHasPendingPhotoTextures = false;
+		return;
+	}
+	EnsureGalleryPool();
+
+	int32 ActiveDecodes = 0;
+	int32 MissingTextures = 0;
+	for (const TObjectPtr<AMemoryPhotoActor>& PhotoPtr : SpawnedPhotos)
+	{
+		AMemoryPhotoActor* Photo = PhotoPtr.Get();
+		// A held, thrown, open or placed print is the player's; leave it alone.
+		if (!Photo || Photo->IsExpanded() || Photo->IsPlacedInWorld() || Photo->GetPrintState() != EMemoryRoomPrintState::Home)
+		{
+			continue;
+		}
+		const int32 Index = Photo->GetAssignedPhotoIndex();
+		if (AlbumWantedSet.Contains(Index))
+		{
+			// The book owns its position and visibility; only the texture is ours.
+			ApplyOrQueueGalleryThumbnail(Photo, Index, ActiveDecodes);
+			if (!Photo->HasLoadedTexture())
+			{
+				++MissingTextures;
+			}
+			continue;
+		}
+		if (!Photo->IsHidden())
+		{
+			Photo->ApplyViewingWindowState(0.0f, 1.0f, false);
+		}
+		if (Photo->HasLoadedTexture())
+		{
+			Photo->UnloadRuntimeTexture();
+		}
+	}
+
+	HarvestGalleryTextures();
+	ProcessVirtualizedExpandedSelection();
+	bHasPendingPhotoTextures = ActiveDecodes > 0 || MissingTextures > 0;
+}
+
 void AMemoryRoomManager::LayoutVirtualizedGallery()
 {
+	if (IsAlbumBookPlacing())
+	{
+		LayoutAlbumPrints();
+		return;
+	}
+
 	EnsureGalleryPool();
 
 	const int32 TotalPhotos = GalleryPhotoFiles.Num();

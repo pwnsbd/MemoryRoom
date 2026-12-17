@@ -1205,7 +1205,7 @@ void AMemoryRoomMenuActor::SetHoveredComponent(UPrimitiveComponent* Component)
 	ApplyHoverVisuals();
 }
 
-bool AMemoryRoomMenuActor::PressHoveredButton()
+bool AMemoryRoomMenuActor::PressHoveredButton(bool bPlayHaptic)
 {
 	bool bIsPlus = false;
 	bool bPressed = false;
@@ -1232,7 +1232,7 @@ bool AMemoryRoomMenuActor::PressHoveredButton()
 	}
 	if (bPressed)
 	{
-		if (PressHapticEffect)
+		if (bPlayHaptic && PressHapticEffect)
 		{
 			if (APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
 			{

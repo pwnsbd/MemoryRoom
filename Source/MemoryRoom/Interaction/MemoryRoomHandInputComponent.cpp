@@ -3,6 +3,7 @@
 #include "Interaction/MemoryRoomHandInputComponent.h"
 
 #include "AMemoryRoomManager.h"
+#include "Album/MemoryRoomAlbumBookActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "DrawDebugHelpers.h"
@@ -31,6 +32,15 @@ static TAutoConsoleVariable<int32> CVarMRHandIn_PageSwipe(
 	TEXT("mr.Hands.PageSwipe"), 0,
 	TEXT("Fingertip swipe across an album page flips it (0 off until tuned; read by the album)."),
 	ECVF_Default);
+
+namespace
+{
+	// Page swipe: hand within this of the book, sideways faster than this for this long, then a lockout.
+	constexpr float MRW3_SwipeReachCm = 45.0f;
+	constexpr float MRW3_SwipeSpeedCmS = 90.0f;
+	constexpr double MRW3_SwipeHoldSeconds = 0.08;
+	constexpr double MRW3_SwipeLockSeconds = 0.4;
+}
 
 static TAutoConsoleVariable<int32> CVarMRHandIn_PalmSummon(
 	TEXT("mr.Hands.PalmSummon"), 0,
@@ -397,6 +407,11 @@ void UMemoryRoomHandInputComponent::TickHand(EMemoryRoomHand Hand, double Now, c
 		Slot.bDriving = false;
 	}
 
+	if (CVarMRHandIn_PageSwipe.GetValueOnGameThread() != 0)
+	{
+		TickPageSwipe(Slot, Now, bTracked);
+	}
+
 	// Palm-up summon: one pinch-and-hold is one menu toggle (mr.Hands.PalmSummon, off by default).
 	if (Slot.SummonFold.Update(Slot.Intent.bSummonPressed, Slot.Intent.bSelectDown)
 		&& CVarMRHandIn_PalmSummon.GetValueOnGameThread() != 0)
@@ -427,6 +442,56 @@ void UMemoryRoomHandInputComponent::TickHand(EMemoryRoomHand Hand, double Now, c
 	{
 		DrawDebug(Hand);
 	}
+}
+
+void UMemoryRoomHandInputComponent::TickPageSwipe(FHandSlot& Slot, double Now, bool bTracked)
+{
+	AMemoryRoomManager* RoomManager = bTracked ? ResolveManager() : nullptr;
+	AMemoryRoomAlbumBookActor* Book = nullptr;
+	if (RoomManager && RoomManager->GetActiveSpace() == EMemoryRoomSpace::AlbumRoom)
+	{
+		if (!SwipeBook.IsValid())
+		{
+			SwipeBook = AMemoryRoomAlbumBookActor::Find(GetWorld());
+		}
+		Book = SwipeBook.Get();
+	}
+	const FVector Pos = Slot.Intent.GripTransform.GetLocation();
+	// Open hand only: a pinch or a held print is not a swipe.
+	if (!Book || Slot.Intent.bSelectDown || Slot.bHolding || FVector::Dist(Pos, Book->GetActorLocation()) > MRW3_SwipeReachCm)
+	{
+		Slot.bSwipeHasLast = false;
+		Slot.SwipeSign = 0;
+		return;
+	}
+	if (Slot.bSwipeHasLast && Now > Slot.SwipeLastTime)
+	{
+		// The book's Y runs left to right across the spread.
+		const float SideCmS = static_cast<float>(FVector::DotProduct(Pos - Slot.SwipeLastPos, Book->GetActorRightVector()) / (Now - Slot.SwipeLastTime));
+		const int32 Sign = SideCmS > MRW3_SwipeSpeedCmS ? 1 : (SideCmS < -MRW3_SwipeSpeedCmS ? -1 : 0);
+		if (Sign == 0 || Sign != Slot.SwipeSign)
+		{
+			Slot.SwipeSign = Sign;
+			Slot.SwipeStart = Now;
+		}
+		else if (Now >= Slot.SwipeLockUntil && Now - Slot.SwipeStart >= MRW3_SwipeHoldSeconds)
+		{
+			// Right to left turns forward, as when flipping a real page.
+			if (Sign < 0)
+			{
+				Book->NextPage();
+			}
+			else
+			{
+				Book->PrevPage();
+			}
+			Slot.SwipeLockUntil = Now + MRW3_SwipeLockSeconds;
+			Slot.SwipeSign = 0;
+		}
+	}
+	Slot.SwipeLastPos = Pos;
+	Slot.SwipeLastTime = Now;
+	Slot.bSwipeHasLast = true;
 }
 
 AMemoryPhotoActor* UMemoryRoomHandInputComponent::FindNearPrint(const FVector& PinchPoint, FVector& OutAimPoint)

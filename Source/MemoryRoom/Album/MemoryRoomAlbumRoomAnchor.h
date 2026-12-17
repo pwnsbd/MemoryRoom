@@ -8,6 +8,9 @@
 #include "MemoryRoomAlbumRoomAnchor.generated.h"
 
 class AMemoryRoomAlbumBookActor;
+class UAudioComponent;
+class ULightComponent;
+class USoundBase;
 
 /**
  * Sets the Album Room up when it starts: seats the player and puts the photo album on its stand.
@@ -21,6 +24,10 @@ class AMemoryRoomAlbumBookActor;
  *
  * Console: mr.Album.Enabled (1). At 0 the anchor only seats the player and spawns no book.
  * mr.Album.SeatedEyeCm (120) is the eye height above the seat; 0 leaves the pawn's height alone.
+ *
+ * Ambience (mr.Album.Ambience, 1): point lights tagged FireLight flicker around their authored
+ * intensity (at most 18%, on a 0.05 s timer), the fire loop plays at the first of them, the room
+ * tone plays in 2D, and a fire pop sounds every 6 to 20 s. All of it stops at EndPlay.
  */
 UCLASS(Blueprintable, ClassGroup = "Memory Room")
 class MEMORYROOM_API AMemoryRoomAlbumRoomAnchor : public AActor
@@ -58,6 +65,15 @@ private:
 	void AdjustEyeHeight();
 	void SpawnBook();
 
+	// Album Room fire light and sound (mr.Album.Ambience).
+	void StartAmbience();
+	void StopAmbience();
+	void UpdateFireFlicker();
+	void PlayFirePop();
+	void ScheduleFirePop();
+	void HandleLoopFinished(UAudioComponent* Component);
+	UAudioComponent* MakeAmbienceComponent(USoundBase* Sound, float Volume, bool bSpatial);
+
 	UPROPERTY(Transient)
 	TObjectPtr<AMemoryRoomAlbumBookActor> Book;
 
@@ -65,5 +81,28 @@ private:
 	FTransform StandTransform = FTransform::Identity;
 	FTimerHandle SeatRetryTimer;
 	FTimerHandle EyeTimer;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> FireLoop;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> RoomTone;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAudioComponent> FirePopAudio;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<USoundBase>> FirePops;
+
+	TArray<TWeakObjectPtr<ULightComponent>> FireLights;
+	TArray<float> FireBaseIntensity;
+	TArray<float> FirePhase;
+	FVector FireLocation = FVector::ZeroVector;
+	FTimerHandle FlickerTimer;
+	FTimerHandle FirePopTimer;
+	float FlickerSeconds = 0.0f;
+	float FireDrift = 0.0f;
+	float FireDriftTarget = 0.0f;
+	bool bAmbienceRunning = false;
 	int32 SeatRetries = 0;
 };
