@@ -381,10 +381,11 @@ bool AMemoryRoomMenuTableActor::GetHead(FVector& OutHead, float& OutYawDeg, floa
 	FRotator ViewRotation;
 	PC->GetPlayerViewPoint(OutHead, ViewRotation);
 	OutYawDeg = ViewRotation.Yaw;
-	// The VR pawn's origin is the tracking floor; if it is not (eye-level origin), assume a height.
+	// The VR pawn's origin is the tracking floor (the manager snaps it to the ground), so the
+	// pawn's height is the floor whether or not a headset is lifting the camera above it.
+	// Only without a pawn do we fall back to an assumed eye height.
 	const APawn* Pawn = PC->GetPawn();
-	const float PawnZ = Pawn ? Pawn->GetActorLocation().Z : OutHead.Z;
-	OutFloorZ = (OutHead.Z - PawnZ > 60.f) ? PawnZ : OutHead.Z - (bSeated ? 115.f : 165.f);
+	OutFloorZ = Pawn ? Pawn->GetActorLocation().Z : OutHead.Z - (bSeated ? 115.f : 165.f);
 	return true;
 }
 
