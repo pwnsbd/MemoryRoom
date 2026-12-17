@@ -65,3 +65,28 @@ Replace the code-and-script-generated meadow with a hand-built `Meadow` map of t
 2. Pawan's headset verdict on the look ("best quality"), and the positioning list is fixed.
 3. 72 fps on the Quest in a packaged build, with the profiler capture attached to the PR.
 4. Removing content broke no references: the editor's asset validation passes and the map has no missing assets.
+
+## Time-of-day views (branch `feature/meadow-time-of-day`; Pawan, 2026-12-16, by voice)
+
+Supersedes the three-scenario line above: **four** baked views, chosen from the device's local clock when the map starts.
+
+| View | Local time | Look |
+|---|---|---|
+| Morning | 06:00-10:00 | low cool-gold sun from the east side, light mist |
+| Day | 10:00-15:30 | high neutral sun, blue sky, short shadows |
+| Evening | 15:30-20:00 | the current sunset look, unchanged |
+| Night | 20:00-06:00 | dark blue sky with stars; a campfire that lights the ground and nearest trees warmly |
+
+Boundaries are my reading of Pawan's spoken ranges ("6 to 10", "to 2, like 3", "3:30 to 8-ish"); they are data on the director actor, not constants.
+
+**Structure.** `/Game/Maps/Meadow` keeps everything that does not change (landscape, trees, grass, anchor, manager). Each view is a Lighting Scenario sublevel `/Game/Maps/Meadow_<View>` holding its sun/moon, sky light, fog, sky sphere and view-only props (the campfire). Streaming method: Blueprint (not always loaded). Exactly one is loaded at a time.
+
+**Runtime picker.** `AMeadowTimeOfDayDirector` (placed in `Meadow`): on BeginPlay reads local time, picks the view, loads that sublevel blocking, visible. `ForcedView` (name, default None) overrides the clock for testing. Pure function `PickView(Hour, Views)` is unit-tested: boundaries, wrap past midnight, empty list -> None, unsorted input.
+
+**Errors.** Sublevel missing or fails to load -> log a warning and load Evening. No views configured -> load nothing, log an error.
+
+**Perf.** One scenario's lightmaps in memory. Night's campfire: one small movable or stationary point light at most, no dynamic shadows; flame is emissive cards or a tiny particle system. Stars are in the sky material (no extra geometry).
+
+**Done-check.** Four sublevels exist, each flagged Lighting Scenario and baked; with `ForcedView` set to each in turn, PIE shows that view; with it unset, the view matches the PC clock; `PickView` tests pass; Pawan's headset verdict on all four.
+
+**Out of scope.** Changing view while the app is running; weather; moving sun.
