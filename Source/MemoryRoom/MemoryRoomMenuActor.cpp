@@ -615,6 +615,12 @@ void AMemoryRoomMenuActor::BeginPlay()
 	OpenProgress = 0.0f;
 	ApplyBoardScale();
 	SetActorHiddenInGame(true);
+	// The folder window was only hidden in the constructor, where the hide reached none of its
+	// children (see SetFolderBrowserVisible), so hide it for real now that the hierarchy exists.
+	FolderState.OnMenuClosed();
+	FolderProgress = 0.0f;
+	ApplyFolderWindowScale();
+	SetFolderBrowserVisible(false);
 	// The menu must be reachable without the wrist dial: Y or B on a controller (M on a
 	// keyboard) opens and closes it, so photos can be loaded even when the dial is not in view.
 	BindInput();
@@ -680,7 +686,7 @@ void AMemoryRoomMenuActor::PositionMenuInFrontOfView()
 	// The folder window hangs off the board's right edge, so while it is open the board slides
 	// left by the pair's off-centre amount and the two sit centred in the view; it comes back to
 	// dead ahead when the window closes.
-	if (bFolderBrowserOpen)
+	if (FolderState.bOpen)
 	{
 		const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward);
 		Location -= Right * (FolderPairCenterYCm * BoardScaleNow);
@@ -1019,7 +1025,7 @@ void AMemoryRoomMenuActor::TickHoverAnimation(float DeltaSeconds)
 			ApplyTilePop(Row.PlusPanel, WidgetDepthX, Row.TileHalfY, Row.TileHalfZ, Row.PlusHoverBlend);
 		}
 	}
-	if (bFolderBrowserOpen)
+	if (FolderState.bOpen)
 	{
 		for (FMemoryRoomFolderTile& Tile : FolderTiles)
 		{
@@ -1049,16 +1055,16 @@ void AMemoryRoomMenuActor::ApplyFolderWindowScale()
 
 void AMemoryRoomMenuActor::TickFolderWindow(float DeltaSeconds)
 {
-	const float Target = bFolderBrowserOpen ? 1.0f : 0.0f;
+	const float Target = FolderState.bOpen ? 1.0f : 0.0f;
 	if (!FMath::IsNearlyEqual(FolderProgress, Target))
 	{
 		const float Duration = FMath::Max(OpenAnimationSeconds, 0.0f);
 		const float Step = Duration > KINDA_SMALL_NUMBER ? DeltaSeconds / Duration : 1.0f;
-		FolderProgress = FMath::Clamp(FolderProgress + (bFolderBrowserOpen ? Step : -Step), 0.0f, 1.0f);
+		FolderProgress = FMath::Clamp(FolderProgress + (FolderState.bOpen ? Step : -Step), 0.0f, 1.0f);
 		ApplyFolderWindowScale();
 	}
 
-	if (!bFolderBrowserOpen || !MemoryRoomManager)
+	if (!FolderState.bOpen || !MemoryRoomManager)
 	{
 		return;
 	}
@@ -1123,6 +1129,10 @@ void AMemoryRoomMenuActor::OpenMenu()
 	ApplyBoardScale();
 	// The menu always opens on Home. The folder window is never opened here: only the Choose
 	// folder chip opens it (first run just highlights that chip, see ApplyHoverVisuals).
+	FolderState.OnMenuOpened();
+	FolderProgress = 0.0f;
+	ApplyFolderWindowScale();
+	SetFolderBrowserVisible(false);
 	ActiveTab = 0;
 	ApplyActiveTab();
 	RefreshText();
@@ -1133,9 +1143,9 @@ void AMemoryRoomMenuActor::CloseMenu()
 	bMenuOpen = false;
 	HoveredComponent.Reset();
 	// The folder window goes with the board.
-	if (bFolderBrowserOpen)
+	if (FolderState.bOpen)
 	{
-		bFolderBrowserOpen = false;
+		FolderState.bOpen = false;
 		FolderProgress = 0.0f;
 		SetFolderBrowserVisible(false);
 	}
@@ -1177,7 +1187,7 @@ bool AMemoryRoomMenuActor::IsMenuComponent(const UPrimitiveComponent* Component)
 {
 	if (!bMenuOpen || !Component) return false;
 	// The folder window is a separate panel; the board stays live beside it.
-	if (bFolderBrowserOpen && IsFolderWindowComponent(Component)) return true;
+	if (FolderState.bOpen && IsFolderWindowComponent(Component)) return true;
 	if (Component == BackgroundPanel) return true;
 	for (const FMemoryRoomFolderButton& Tab : TabButtons)
 	{
@@ -1223,7 +1233,7 @@ bool AMemoryRoomMenuActor::PressHoveredButton(bool bPlayHaptic)
 		ApplyActiveTab();
 		bPressed = true;
 	}
-	else if (bFolderBrowserOpen && IsFolderWindowComponent(HoveredComponent.Get()))
+	else if (FolderState.bOpen && IsFolderWindowComponent(HoveredComponent.Get()))
 	{
 		bPressed = PressFolderWindow(HoveredComponent.Get());
 	}
@@ -1303,7 +1313,7 @@ void AMemoryRoomMenuActor::PressRow(FMemoryRoomMenuRow& Row, bool bIsPlus)
 
 void AMemoryRoomMenuActor::ToggleFolderBrowser()
 {
-	if (bFolderBrowserOpen)
+	if (FolderState.bOpen)
 	{
 		CloseFolderBrowser();
 	}
@@ -1316,9 +1326,9 @@ void AMemoryRoomMenuActor::ToggleFolderBrowser()
 void AMemoryRoomMenuActor::OpenFolderBrowser()
 {
 	ResolveManager();
-	if (!MemoryRoomManager || bFolderBrowserOpen) return;
+	if (!MemoryRoomManager || FolderState.bOpen) return;
 
-	bFolderBrowserOpen = true;
+	FolderState.bOpen = true;
 	BrowserPage = 0;
 	BrowserCurrentParentId = MemoryRoomManager->GetSelectedPhotoAlbumId();
 	// "All photos" is a selection, not a directory level.
@@ -1344,8 +1354,8 @@ void AMemoryRoomMenuActor::OpenFolderBrowser()
 
 void AMemoryRoomMenuActor::CloseFolderBrowser()
 {
-	if (!bFolderBrowserOpen) return;
-	bFolderBrowserOpen = false;
+	if (!FolderState.bOpen) return;
+	FolderState.bOpen = false;
 	FolderProgress = 0.0f;
 	if (IsFolderWindowComponent(HoveredComponent.Get())) HoveredComponent.Reset();
 	SetFolderBrowserVisible(false);
@@ -1450,7 +1460,18 @@ bool AMemoryRoomMenuActor::PressFolderWindow(UPrimitiveComponent* Hit)
 
 void AMemoryRoomMenuActor::SetFolderBrowserVisible(bool bVisible)
 {
-	if (FolderRoot) FolderRoot->SetVisibility(bVisible, true);
+	if (FolderRoot)
+	{
+		FolderRoot->SetVisibility(bVisible, true);
+		// SetupAttachment in the constructor does not fill the parent's child list, so the call
+		// above reaches no child there; walk the real hierarchy as well (a no-op in the constructor).
+		TArray<USceneComponent*> Descendants;
+		FolderRoot->GetChildrenComponents(true, Descendants);
+		for (USceneComponent* Child : Descendants)
+		{
+			if (Child) Child->SetVisibility(bVisible);
+		}
+	}
 	if (FolderLight) FolderLight->SetVisibility(bVisible);
 	// Hiding drops every press target; RefreshFolderBrowser re-enables the ones in use.
 	auto SetTargetCollision = [](UBoxComponent* Box, bool bEnabled)
@@ -1472,7 +1493,7 @@ void AMemoryRoomMenuActor::SetFolderBrowserVisible(bool bVisible)
 
 void AMemoryRoomMenuActor::RefreshFolderBrowser()
 {
-	if (!MemoryRoomManager || !bFolderBrowserOpen) return;
+	if (!MemoryRoomManager || !FolderState.bOpen) return;
 	const TArray<FMemoryRoomAlbum>& Albums = MemoryRoomManager->GetPhotoAlbums();
 	BrowserLastAlbumCount = Albums.Num();
 
@@ -1861,7 +1882,7 @@ void AMemoryRoomMenuActor::ApplyHoverVisuals()
 void AMemoryRoomMenuActor::HandleSettingsChanged()
 {
 	if (MemoryRoomManager && MemoryRoomManager->HasPhotoSourceChoice()) StatusMessage.Reset();
-	if (bFolderBrowserOpen) RefreshFolderBrowser();
+	if (FolderState.bOpen) RefreshFolderBrowser();
 	RefreshText();
 }
 void AMemoryRoomMenuActor::HandleSpaceChanged(EMemoryRoomSpace NewSpace, bool bInstant)
