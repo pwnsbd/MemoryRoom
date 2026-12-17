@@ -8,11 +8,13 @@
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
+#include "IMotionController.h"
 #include "InputMappingContext.h"
 #include "IsdkFunctionLibrary.h"
 #include "MotionControllerComponent.h"
 #include "Rig/IsdkControllerRigComponent.h"
 #include "Rig/IsdkGrabInteractionRigComponent.h"
+#include "Rig/IsdkHandRigComponent.h"
 #include "Rig/IsdkPokeInteractionRigComponent.h"
 #include "Rig/IsdkRayInteractionRigComponent.h"
 #include "StructTypesNonGenerated.h"
@@ -24,7 +26,46 @@ namespace
 	const FName MetaRigVisualGripTag(TEXT("MemoryRoomVisualGrip"));
 	// Where the SDK ships the controller-animation mapping context (RayForge loads the same path).
 	const TCHAR* const MetaRigAnimationContextPath = TEXT("/OculusInteraction/Inputs/IMC_IsdkControllerAnimation.IMC_IsdkControllerAnimation");
+
+	// Switches the SDK's ray / poke / grab interactors off so they never compete with MemoryRoom's
+	// laser, selection, grab and pinch (or draw a second ray). Their enabled conditionals watch IsActive.
+	void MetaRigDeactivateInteractors(UIsdkRigComponent* Rig)
+	{
+		if (Rig->GetRayInteraction())
+		{
+			Rig->GetRayInteraction()->Deactivate();
+		}
+		if (Rig->GetPokeInteraction())
+		{
+			Rig->GetPokeInteraction()->Deactivate();
+		}
+		if (Rig->GetGrabInteraction())
+		{
+			Rig->GetGrabInteraction()->Deactivate();
+		}
+	}
 }
+
+// Tracked hands — how the Meta Interaction SDK (Plugins/MetaXRInteraction) sets them up.
+// The plugin ships no sample pawn or prefab; its own rig test actor
+// (Source/OculusInteractionEditor/Private/Tests/IsdkTestRigComponents.h, the test actor's constructor)
+// is the reference: a UMotionControllerComponent attached under the actor root with
+// MotionSource = IMotionController::LeftHandSourceId ("Left"), and the hand rig attached directly
+// beneath it with no offset.
+// - UIsdkHandRigComponent::BeginPlay calls HandVisuals->TryAttachToParentMotionController(this),
+//   which walks up to that motion controller and attaches TrackedHandVisual to it (keep relative);
+//   the synthetic hand goes on the pawn root. The motion controller must not be the actor root.
+// - The hand data source (IsdkFromOpenXRHandDataSource::Create) warns unless the controller's source
+//   is "Left"/"Right"; at runtime it flips the source itself between "Left" (hand joints) and
+//   "LeftAim", and the wrist fix-up rotation / offset is applied inside GetRootPose — so no
+//   transform is set here.
+// - Switching: UIsdkTrackedDataSourceRigComponent::UpdateComponentVisibility shows a rig's visuals
+//   only while its root pose is connected; the hand data source connects only while hands are the
+//   active modality, the controller data source only while controllers are. The SDK alone decides
+//   which rig draws; this component only builds both.
+// - Input: the hand rig auto-binds its pinch actions (bAutoBindInputActions) like the controller
+//   rig; with the interactors deactivated those bindings drive nothing MemoryRoom uses.
+//   UMemoryRoomHandInputComponent (GetHandTrackingState) stays the pinch path.
 
 UMemoryRoomMetaRigComponent::UMemoryRoomMetaRigComponent()
 {
@@ -111,25 +152,57 @@ UMotionControllerComponent* UMemoryRoomMetaRigComponent::BuildSide(bool bLeft)
 		Rig = NewObject<UIsdkControllerRigComponentRight>(Owner, MakeUniqueObjectName(Owner, UIsdkControllerRigComponentRight::StaticClass(), TEXT("MemoryRoomRightMetaRig")));
 	}
 	Rig->SetupAttachment(Controller);
-	// Visuals only: switch the SDK's own interactors off so they never compete with MemoryRoom's
-	// laser / selection / grab (or draw a second ray). Their enabled conditionals watch IsActive.
-	if (Rig->GetRayInteraction())
-	{
-		Rig->GetRayInteraction()->Deactivate();
-	}
-	if (Rig->GetPokeInteraction())
-	{
-		Rig->GetPokeInteraction()->Deactivate();
-	}
-	if (Rig->GetGrabInteraction())
-	{
-		Rig->GetGrabInteraction()->Deactivate();
-	}
+	// Visuals only.
+	MetaRigDeactivateInteractors(Rig);
 	Rig->RegisterComponent();
 	(bLeft ? LeftRig : RightRig) = Rig;
 
 	UE_LOG(LogMemoryRoom, Log, TEXT("%s built %s Meta controller rig on %s (parent %s)."), *GetNameSafe(this), *SidePrefix, *Controller->GetName(), *GetNameSafe(Parent));
+
+	BuildHandSide(bLeft, Parent ? Parent : Owner->GetRootComponent());
 	return Controller;
+}
+
+void UMemoryRoomMetaRigComponent::BuildHandSide(bool bLeft, USceneComponent* Parent)
+{
+	AActor* Owner = GetOwner();
+	const TCHAR* SideName = bLeft ? TEXT("Left") : TEXT("Right");
+
+	// Name must not end in "Grip": the menu actor's wrist lookup name-matches pawn components.
+	// The tag keeps MemoryRoom's pointer lookups off it, as on the controller side.
+	const TCHAR* HandName = bLeft ? TEXT("MemoryRoomLeftTrackedHand") : TEXT("MemoryRoomRightTrackedHand");
+	UMotionControllerComponent* HandController = NewObject<UMotionControllerComponent>(Owner, MakeUniqueObjectName(Owner, UMotionControllerComponent::StaticClass(), HandName));
+	HandController->SetTrackingMotionSource(bLeft ? IMotionController::LeftHandSourceId : IMotionController::RightHandSourceId);
+	HandController->ComponentTags.Add(MetaRigVisualGripTag);
+	HandController->SetupAttachment(Parent);
+	HandController->SetRelativeTransform(FTransform::Identity);
+	HandController->RegisterComponent();
+
+	UIsdkHandRigComponent* HandRig = nullptr;
+	if (bLeft)
+	{
+		HandRig = NewObject<UIsdkHandRigComponentLeft>(Owner, MakeUniqueObjectName(Owner, UIsdkHandRigComponentLeft::StaticClass(), TEXT("MemoryRoomLeftHandRig")));
+	}
+	else
+	{
+		HandRig = NewObject<UIsdkHandRigComponentRight>(Owner, MakeUniqueObjectName(Owner, UIsdkHandRigComponentRight::StaticClass(), TEXT("MemoryRoomRightHandRig")));
+	}
+	if (!HandRig)
+	{
+		// The controller rig is already built and keeps working without the tracked hand.
+		UE_LOG(LogMemoryRoom, Warning, TEXT("%s could not build the %s Meta hand rig; bare tracked hands will not draw."), *GetNameSafe(this), SideName);
+		HandController->DestroyComponent();
+		return;
+	}
+	HandRig->SetupAttachment(HandController);
+	// Visuals only: MemoryRoom's own pinch (UMemoryRoomHandInputComponent) is the interaction path.
+	MetaRigDeactivateInteractors(HandRig);
+	HandRig->RegisterComponent();
+
+	(bLeft ? LeftHandController : RightHandController) = HandController;
+	(bLeft ? LeftHandRig : RightHandRig) = HandRig;
+
+	UE_LOG(LogMemoryRoom, Log, TEXT("%s built %s Meta hand rig on %s (parent %s)."), *GetNameSafe(this), SideName, *HandController->GetName(), *GetNameSafe(Parent));
 }
 
 void UMemoryRoomMetaRigComponent::TryAddAnimationContext()
