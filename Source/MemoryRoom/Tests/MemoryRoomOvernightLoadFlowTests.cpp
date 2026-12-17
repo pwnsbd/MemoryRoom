@@ -60,7 +60,7 @@ static FMRLoadFlowMachine MRLoadFlowTests_MakeMachine()
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRLoadFlowPrintRevealHappyTest, "MemoryRoom.Overnight.LoadFlow.PrintRevealHappy",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FMRLoadFlowPrintRevealHappyTest::RunTest(const FString& Parameters)
 {
 	FMRLoadFlowMachine Machine = MRLoadFlowTests_MakeMachine();
@@ -125,7 +125,7 @@ bool FMRLoadFlowPrintRevealHappyTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRLoadFlowDarkCoverTimeoutTest, "MemoryRoom.Overnight.LoadFlow.DarkCoverTimeout",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FMRLoadFlowDarkCoverTimeoutTest::RunTest(const FString& Parameters)
 {
 	FMRLoadFlowMachine Machine = MRLoadFlowTests_MakeMachine();
@@ -174,7 +174,7 @@ bool FMRLoadFlowDarkCoverTimeoutTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRLoadFlowZeroPhotosTest, "MemoryRoom.Overnight.LoadFlow.ZeroPhotos",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FMRLoadFlowZeroPhotosTest::RunTest(const FString& Parameters)
 {
 	// Dark card (empty folder): finishes at once, but keeps the dark for MinDark 0.10 s after the swap.
@@ -229,7 +229,7 @@ bool FMRLoadFlowZeroPhotosTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRLoadFlowRestartWhileLoadingTest, "MemoryRoom.Overnight.LoadFlow.RestartWhileLoading",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FMRLoadFlowRestartWhileLoadingTest::RunTest(const FString& Parameters)
 {
 	FMRLoadFlowMachine Machine = MRLoadFlowTests_MakeMachine();
@@ -283,7 +283,7 @@ bool FMRLoadFlowRestartWhileLoadingTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRLoadFlowWatchdogTest, "MemoryRoom.Overnight.LoadFlow.Watchdog",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FMRLoadFlowWatchdogTest::RunTest(const FString& Parameters)
 {
 	// Restarts keep the load timeout from firing; the 7 s watchdog counts from the first Begin.

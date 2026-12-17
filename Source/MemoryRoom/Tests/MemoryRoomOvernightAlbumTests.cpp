@@ -77,7 +77,7 @@ namespace
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMemoryRoomOvernightAlbumPacksAllTest, "MemoryRoom.Overnight.Album.PacksAll",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMemoryRoomOvernightAlbumPacksAllTest::RunTest(const FString& Parameters)
 {
@@ -155,7 +155,7 @@ bool FMemoryRoomOvernightAlbumPacksAllTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMemoryRoomOvernightAlbumSpreadRangeOnlyTest, "MemoryRoom.Overnight.Album.SpreadRangeOnly",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMemoryRoomOvernightAlbumSpreadRangeOnlyTest::RunTest(const FString& Parameters)
 {
@@ -230,7 +230,7 @@ bool FMemoryRoomOvernightAlbumSpreadRangeOnlyTest::RunTest(const FString& Parame
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMemoryRoomOvernightAlbumTemplatesFitTest, "MemoryRoom.Overnight.Album.TemplatesFit",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMemoryRoomOvernightAlbumTemplatesFitTest::RunTest(const FString& Parameters)
 {
@@ -312,7 +312,7 @@ bool FMemoryRoomOvernightAlbumTemplatesFitTest::RunTest(const FString& Parameter
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMemoryRoomOvernightAlbumJitter1cmTest, "MemoryRoom.Overnight.Album.Jitter1cm",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMemoryRoomOvernightAlbumJitter1cmTest::RunTest(const FString& Parameters)
 {

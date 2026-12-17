@@ -40,7 +40,7 @@ namespace
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRClineSagGrowsWithLoadTest, "MemoryRoom.Overnight.Clothesline.SagGrowsWithLoad",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMRClineSagGrowsWithLoadTest::RunTest(const FString& Parameters)
 {
@@ -65,7 +65,7 @@ bool FMRClineSagGrowsWithLoadTest::RunTest(const FString& Parameters)
 		FVector End;
 		Layout.GetSpanEndpoints(0, Start, End);
 		const FVector Mid = Layout.EvaluateRopePoint(0, 0, 0.5f);
-		TestEqual(*FString::Printf(TEXT("mid-span dip with %d prints"), Prints), ((Start + End) * 0.5f).Z - Mid.Z, Sag, 0.01f);
+		TestEqual(*FString::Printf(TEXT("mid-span dip with %d prints"), Prints), ((Start + End) * 0.5f).Z - Mid.Z, static_cast<double>(Sag), 0.01);
 		// And it is level at the posts.
 		TestTrue(TEXT("rope starts at the first post"), Layout.EvaluateRopePoint(0, 0, 0.0f).Equals(Start, 0.01f));
 		TestTrue(TEXT("rope ends at the second post"), Layout.EvaluateRopePoint(0, 0, 1.0f).Equals(End, 0.01f));
@@ -74,7 +74,7 @@ bool FMRClineSagGrowsWithLoadTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRClineMaxSag28Test, "MemoryRoom.Overnight.Clothesline.MaxSag28",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMRClineMaxSag28Test::RunTest(const FString& Parameters)
 {
@@ -117,7 +117,7 @@ bool FMRClineMaxSag28Test::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRClineNoOverlapTest, "MemoryRoom.Overnight.Clothesline.NoOverlap",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMRClineNoOverlapTest::RunTest(const FString& Parameters)
 {
@@ -179,7 +179,7 @@ bool FMRClineNoOverlapTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRClinePegContact05cmTest, "MemoryRoom.Overnight.Clothesline.PegContact05cm",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMRClinePegContact05cmTest::RunTest(const FString& Parameters)
 {
