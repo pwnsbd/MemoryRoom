@@ -120,6 +120,21 @@ struct FMemoryRoomFolderButton
  * "Choose folder" opens the folder window (same glass) beside the board: same plane and
  * scale, to its right, top edges aligned, turned a few degrees inward toward the viewer.
  */
+/**
+ * Whether the folder window is open. The window starts closed, opens only on a Choose folder
+ * press, and closes on its Close/Use presses and whenever the menu opens or closes.
+ */
+struct FMemoryRoomMenuFolderState
+{
+	bool bOpen = false;
+
+	void OnMenuOpened() { bOpen = false; }
+	void OnMenuClosed() { bOpen = false; }
+	void OnChooseFolderPressed() { bOpen = !bOpen; }
+	void OnBrowserClosed() { bOpen = false; }
+	void OnFolderPicked() { bOpen = false; }
+};
+
 UCLASS(Blueprintable)
 class MEMORYROOM_API AMemoryRoomMenuActor : public AActor
 {
@@ -141,6 +156,7 @@ public:
 
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Memory Room|Menu")
 	bool IsMenuOpen() const { return bMenuOpen; }
+	bool IsFolderBrowserOpen() const { return FolderState.bOpen; }
 
 	// Called by the pointer.
 	bool IsMenuComponent(const UPrimitiveComponent* Component) const;
@@ -420,7 +436,7 @@ private:
 	FString BrowserCurrentParentId;
 	FString BrowserPendingSelectionId;
 	int32 BrowserPage = 0;
-	bool bFolderBrowserOpen = false;
+	FMemoryRoomMenuFolderState FolderState;
 	// 0 hidden, 1 fully open; eased toward bFolderBrowserOpen every tick.
 	float FolderProgress = 0.0f;
 	float BrowserOpenedSeconds = 0.0f;
