@@ -19,7 +19,7 @@ bool FMRMenuTableSummonPlacementTest::RunTest(const FString& Parameters)
 	const FVector Expected(100.f + 120.f * FMath::Cos(Rad), 200.f - 120.f * FMath::Sin(Rad), 5.f);
 	TestTrue(TEXT("table stands 120 cm away, 35 degrees to the left, on the floor"), T.GetLocation().Equals(Expected, 0.01f));
 	const FVector2D Horizontal(T.GetLocation().X - Head.X, T.GetLocation().Y - Head.Y);
-	TestEqual(TEXT("horizontal distance is 120 cm"), Horizontal.Size(), 120.f, 0.01f);
+	TestEqual(TEXT("horizontal distance is 120 cm"), static_cast<float>(Horizontal.Size()), 120.f, 0.01f);
 	const FVector Forward = T.GetRotation().GetForwardVector();
 	TestTrue(TEXT("table +X points away from the player"), FVector2D::DotProduct(FVector2D(Forward.X, Forward.Y), Horizontal.GetSafeNormal()) > 0.999f);
 
