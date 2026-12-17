@@ -194,6 +194,9 @@ void AMeadowVineHelix::RebuildVine()
 	Leaves->SetStaticMesh(LeafMesh);
 	if (StemMaterial) { Stem->SetMaterial(0, StemMaterial); }
 	if (LeafMaterial) { Leaves->SetMaterial(0, LeafMaterial); }
+	// Hold the leaves on their middle detail level: the last one is a flat card that reads
+	// as a solid shape across the ring, and the first costs more than the ring needs.
+	Leaves->SetForcedLodModel(FMath::Min(2, LeafMesh->GetNumLODs()));
 
 	// Inputs, remembered so the timer can tell when something moved.
 	const FMemoryRoomSpiralSettings Settings = Found->GetSpiralSettingsCopy();
@@ -254,14 +257,20 @@ void AMeadowVineHelix::RebuildVine()
 		{
 			const float Alpha = SegLength > KINDA_SMALL_NUMBER ? (NextLeafAt - Walked) / SegLength : 0.0f;
 			FRandomStream Random(static_cast<int32>(HashCombineFast(GetTypeHash(LeafSeed), GetTypeHash(LeafIndex))));
-			const float Yaw = Random.FRandRange(0.0f, 360.0f);
-			const float Droop = Random.FRandRange(10.0f, 50.0f);
+			const float Lean = Random.FRandRange(-60.0f, 60.0f);
+			const bool bFlip = Random.FRand() < 0.5f;
 			const float Scale = Random.FRandRange(0.8f, 1.25f);
 			const FVector Jitter = Random.VRand() * Random.FRandRange(0.0f, MeadowVineMaxLeafOffsetCm);
 
+			// Ivy sprays are flat sheets with the long side on X. Lay X along the vine and let
+			// the sheet stand up from it, leaning to either side, so nothing hangs over the photos.
+			const FVector Tangent = SegLength > KINDA_SMALL_NUMBER ? (Points[i + 1] - Points[i]) / SegLength : FVector::ForwardVector;
+			const FVector SprayUp = FQuat(Tangent, FMath::DegreesToRadians(Lean)).RotateVector(FVector::UpVector);
+			const FQuat Rotation = FRotationMatrix::MakeFromXZ(bFlip ? -Tangent : Tangent, SprayUp).ToQuat();
+
 			const FVector Position = FMath::Lerp(Points[i], Points[i + 1], Alpha) + Jitter;
 			const float UniformScale = FMath::Max(LeafSizeCm, 0.1f) / 100.0f * Scale;
-			LeafTransforms.Add(FTransform(FRotator(-Droop, Yaw, 0.0f), Position, FVector(UniformScale)));
+			LeafTransforms.Add(FTransform(Rotation, Position, FVector(UniformScale)));
 
 			++LeafIndex;
 			NextLeafAt += Spacing;

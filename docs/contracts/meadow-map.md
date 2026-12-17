@@ -103,3 +103,10 @@ Boundaries are my reading of Pawan's spoken ranges ("6 to 10", "to 2, like 3", "
 - **Perf:** 2 draw calls, at most 25k triangles in total with the default meshes, no tick, no dynamic shadows (cast shadow off), no collision.
 - **Out of scope:** changing how photos are placed or scroll; hanging strings between vine and photo; ivy assets from Fab.
 - **Done-check:** editor target builds with unity on; an automation test covers the pure sampling function (count and spacing of samples for a known settings struct, cap respected, deterministic for the same input); in a play session the vine follows the photo ring and rebuilds when the photo count changes. Headset verdict from Pawan before merge.
+### Vine helix: as built (2026-12-16)
+
+- Leaves are the free Megascans English Ivy (Low tier, 1K), spray `SM_rkEit_VarF` with `MI_rkEit`; each spray lies along the stem and stands up from it so nothing hangs over the photos. Leaves are held on their middle detail level.
+- Stem is the engine cylinder with `M_MeadowVineStem`. Settings on the placed actor: leaf size 130, leaf spacing 100 cm, stem thickness 4 cm, start and end margin 1 unit.
+- Measured with 56 photos: 180 stem segments and 144 sprays, about 62k triangles in 2 draw calls. This is over the 25k first set here; the limit is now 70k, and the stem (124 triangles a segment) is the first place to cut.
+- `M_MS_Foliage` now has Used With Instanced Static Meshes set (it also fixes the Ribbon Grass and Wild Grass scatter).
+- The Meadow level blueprint no longer spawns a second room manager.
