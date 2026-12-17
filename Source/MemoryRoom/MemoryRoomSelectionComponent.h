@@ -415,6 +415,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> LeftHitIndicatorComponent;
 
+	// Short fading ray per hand (FMemoryRoomPointerVisual); the beam spline meshes above stay hidden.
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> RightRaySegments;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> LeftRaySegments;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> HmdTargetXComponentA;
 

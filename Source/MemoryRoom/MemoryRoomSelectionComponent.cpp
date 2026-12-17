@@ -32,6 +32,9 @@
 
 #include "HAL/IConsoleManager.h"
 #include "Interaction/MemoryRoomReleaseLogic.h"
+#include "Interaction/MemoryRoomPointerVisual.h"
+#include "InputCoreTypes.h"
+#include "GameFramework/Pawn.h"
 
 namespace
 {
@@ -1417,7 +1420,9 @@ void UMemoryRoomSelectionComponent::EnsurePointerComponents()
 		}
 		HitIndicatorComponent->RegisterComponent();
 		HitIndicatorComponent->SetHiddenInGame(true);
+		FMemoryRoomPointerVisual::SetupCursor(HitIndicatorComponent);
 	}
+	FMemoryRoomPointerVisual::CreateRaySegments(Owner, TEXT("MemoryRoomPointerRay"), RightRaySegments);
 
 	HmdTargetXComponentA = NewObject<UStaticMeshComponent>(Owner, TEXT("MemoryRoomHmdTargetXA"));
 	HmdTargetXComponentB = NewObject<UStaticMeshComponent>(Owner, TEXT("MemoryRoomHmdTargetXB"));
@@ -1494,105 +1499,49 @@ void UMemoryRoomSelectionComponent::EnsureLeftPointerComponents()
 		}
 		LeftHitIndicatorComponent->RegisterComponent();
 		LeftHitIndicatorComponent->SetHiddenInGame(true);
+		FMemoryRoomPointerVisual::SetupCursor(LeftHitIndicatorComponent);
 	}
+	FMemoryRoomPointerVisual::CreateRaySegments(Owner, TEXT("MemoryRoomLeftPointerRay"), LeftRaySegments);
 }
 
 void UMemoryRoomSelectionComponent::UpdatePointerVisual(USplineComponent* Spline, USplineMeshComponent* Beam, UStaticMeshComponent* HitIndicator, const FVector& Start, const FVector& End, bool bValidTarget, bool bShowHitIndicator, bool bUseBeamVisual, bool bUseHmdTargetX, float IndicatorRadiusScale)
 {
-	const float Time = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0f;
-
-	if (Spline && Beam)
+	// Quest-Home-style pointer: the old full-length beam spline stays hidden; a short fading ray
+	// leaves the hand and Meta's cursor dot lies on whatever surface the trace hit.
+	if (Spline)
 	{
-		if (Beam->GetStaticMesh() != DefaultBeamMesh)
+		Spline->SetHiddenInGame(true);
+	}
+	if (Beam)
+	{
+		Beam->SetHiddenInGame(true);
+	}
+
+	const bool bIsRightHand = Beam == BeamSplineMeshComponent;
+	const EMemoryRoomHand VisualHand = bIsRightHand ? EMemoryRoomHand::Right : EMemoryRoomHand::Left;
+
+	// Trigger (controller) or pinch (bare hand) drives the press look; visual only.
+	float SelectStrength = 0.0f;
+	if (const FMemoryRoomSelectionOvernightState::FHand* HandOverride = FMemoryRoomSelectionOvernightState::Override(*this, VisualHand))
+	{
+		SelectStrength = HandOverride->Intent.bSelectDown ? 1.0f : 0.0f;
+	}
+	else if (const APawn* OwnerPawn = Cast<APawn>(GetOwner()))
+	{
+		if (const APlayerController* PC = Cast<APlayerController>(OwnerPawn->GetController()))
 		{
-			Beam->SetStaticMesh(DefaultBeamMesh);
-		}
-
-		const bool bHasBeamMesh = Beam->GetStaticMesh() != nullptr;
-		const FVector BeamVector = End - Start;
-		const float BeamLength = BeamVector.Size();
-		const bool bVisible = bShowPointer && bUseBeamVisual && bHasBeamMesh && BeamLength > KINDA_SMALL_NUMBER;
-		Spline->SetHiddenInGame(!bVisible);
-		Beam->SetHiddenInGame(!bVisible);
-		if (bVisible)
-		{
-			const FVector LocalEnd = BeamVector;
-			const FVector Direction = LocalEnd.GetSafeNormal();
-
-			// A thread with a little weight: the ends angle so the hermite curve of the
-			// spline mesh dips below the straight line by roughly BeamSagFraction of its
-			// length. Kept small on short casts so it never droops onto the floor.
-			const float Sag = BeamLength * FMath::Clamp(BeamSagFraction, 0.0f, 0.4f);
-			const FVector StraightTangent = Direction * BeamLength;
-			const FVector StartTangent = StraightTangent - FVector(0.0f, 0.0f, Sag * 4.0f);
-			const FVector EndTangent = StraightTangent + FVector(0.0f, 0.0f, Sag * 4.0f);
-
-			Spline->SetWorldLocation(Start);
-			Spline->ClearSplinePoints(false);
-			Spline->AddSplinePoint(FVector::ZeroVector, ESplineCoordinateSpace::Local, false);
-			Spline->AddSplinePoint(LocalEnd, ESplineCoordinateSpace::Local, true);
-
-			Beam->SetWorldLocation(Start);
-			Beam->SetStartAndEnd(FVector::ZeroVector, StartTangent, LocalEnd, EndTangent, true);
-
-			// Thin at the hand, tapering almost to nothing at the tip; a slow shimmer keeps
-			// it from reading as a solid rod.
-			const float Shimmer = 1.0f + FMath::Clamp(BeamShimmerAmount, 0.0f, 0.5f) * FMath::Sin(Time * 6.0f);
-			const float StartRadius = FMath::Max(BeamStartWidth, 0.05f) * Shimmer / 100.0f;
-			const float EndRadius = FMath::Max(BeamEndWidth, 0.0f) / 100.0f;
-			Beam->SetStartScale(FVector2D(StartRadius, StartRadius));
-			Beam->SetEndScale(FVector2D(EndRadius, EndRadius));
-
-			UMaterialInterface* BeamMaterial = bValidTarget && ValidTargetBeamMaterial ? ValidTargetBeamMaterial : DefaultBeamMaterial;
-			if (BeamMaterial)
-			{
-				Beam->SetMaterial(0, BeamMaterial);
-			}
+			SelectStrength = PC->GetInputAnalogKeyState(bIsRightHand ? EKeys::OculusTouch_Right_Trigger_Axis : EKeys::OculusTouch_Left_Trigger_Axis);
 		}
 	}
 
+	const bool bRayVisible = bShowPointer && bUseBeamVisual;
+	FMemoryRoomPointerVisual::UpdateRay(bIsRightHand ? RightRaySegments : LeftRaySegments, Start, End, bRayVisible, SelectStrength);
+
 	if (HitIndicator)
 	{
-		if (HitIndicator->GetStaticMesh() != HitIndicatorMesh)
-		{
-			HitIndicator->SetStaticMesh(HitIndicatorMesh);
-		}
-		const bool bIndicatorVisible = bShowPointer && bUseBeamVisual && bShowHitIndicator && HitIndicatorMesh != nullptr;
-		HitIndicator->SetHiddenInGame(!bIndicatorVisible);
-		if (bIndicatorVisible)
-		{
-			// A flat spark resting where the thread lands. On a photo it swells and turns
-			// slowly; off a target it is just a faint aiming dot.
-			const float BaseRadius = (bValidTarget ? FMath::Max(TipSparkRadius, 0.1f) : FMath::Max(TipIdleRadius, 0.0f)) * FMath::Max(IndicatorRadiusScale, 0.05f);
-			float Pulse = bValidTarget ? (1.0f + 0.18f * FMath::Sin(Time * 3.2f)) : 1.0f;
-
-			// Landing flare: a quick swell that eases back over TipLandFlareSeconds.
-			const float FlareDuration = FMath::Max(TipLandFlareSeconds, 0.05f);
-			if (bValidTarget && SparkLandFlareElapsed < FlareDuration)
-			{
-				const float FlareAlpha = 1.0f - SparkLandFlareElapsed / FlareDuration;
-				Pulse += FMath::Max(TipLandFlareStrength, 0.0f) * FlareAlpha * FlareAlpha;
-			}
-			const float PlaneHalfExtent = 50.0f; // the engine plane is 100x100 uu
-			const float PlaneScale = FMath::Max(BaseRadius * Pulse / PlaneHalfExtent, 0.001f);
-
-			// Face the controller so it reads as lying flat against whatever it is on.
-			const FVector FaceDirection = (Start - End).GetSafeNormal();
-			const float SpinDegrees = bValidTarget ? Time * 24.0f : 0.0f;
-			const FRotator FaceRotation = FaceDirection.IsNearlyZero()
-				? FRotator::ZeroRotator
-				: (FRotationMatrix::MakeFromZ(FaceDirection).Rotator() + FRotator(0.0f, 0.0f, SpinDegrees));
-
-			HitIndicator->SetWorldLocation(End + FaceDirection * 0.3f);
-			HitIndicator->SetWorldRotation(FaceRotation);
-			HitIndicator->SetWorldScale3D(FVector(PlaneScale, PlaneScale, PlaneScale));
-
-			UMaterialInterface* SparkMaterial = bValidTarget && ValidTargetBeamMaterial ? ValidTargetBeamMaterial : DefaultBeamMaterial;
-			if (SparkMaterial && HitIndicator->GetMaterial(0) != SparkMaterial)
-			{
-				HitIndicator->SetMaterial(0, SparkMaterial);
-			}
-		}
+		const UCameraComponent* ViewCamera = ResolveCameraComponent();
+		const FVector ViewLocation = ViewCamera ? ViewCamera->GetComponentLocation() : Start;
+		FMemoryRoomPointerVisual::UpdateCursor(HitIndicator, GetWorld(), GetOwner(), Start, End, ViewLocation, bRayVisible && bShowHitIndicator, SelectStrength);
 	}
 
 	// The HmdTargetX reticle is a single shared visual (there is only ever one "no controller
