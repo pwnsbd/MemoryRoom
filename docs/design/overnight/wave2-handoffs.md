@@ -37,6 +37,22 @@ Collected by the Conductor from wave-0 and wave-1 reports. Read the section for 
 - Data table: `UDataTable` with row struct `FMemoryRoomFeedbackRow`, row name = the `EMemoryRoomFeedback` enum member name. Columns: Sounds (array of soft SoundBase, variants; PageFlip index 0 slow, 1 quick, 2 double), Attenuation, Concurrency, VolumeMultiplier 1.0, PitchJitter 0.03, MinIntervalSeconds 0.06, bSpatial true, HapticEffect (soft), HapticAmplitude 0, HapticFrequency 0.5, HapticSeconds 0.
 - Bare-hand source gets no haptic; haptics are spaced 40 ms per hand.
 
+## From T8 (space travel) — for T9 and T10
+
+- T9: at the first Startup reveal call `UMemoryRoomSpaceSubsystem::Get(this)->ReleaseDark(UMemoryRoomTravelSubsystem::ArrivalDarkOwner(), RevealSeconds)`. Until someone does, every arrival stays dark until the 8 s watchdog. `IsHoldingDark()` tells the load flow to choose DarkCover at startup.
+- T10: `ApplySpace` must handle `EMemoryRoomSpace::AlbumRoom` (today it falls into the meadow / LeaveHallway branch); at BeginPlay read `GetCurrentSpace()` (already AlbumRoom in that map; Meadow or Hallway in the Meadow map). Menu requests are plain `RequestSpace`; travel happens inside. No `OnSpaceChanged` fires on a map change.
+- AlbumRoom map needs: game mode `BP_MemoryRoomGameMode`, a player start, exactly one placed `BPMemoryRoomManager`, no copied level blueprint.
+- `mr.Spaces.AlbumRoom` (default 1) plus the map package existing makes the space available.
+
+## From T3 / T3b (menu) — for T9
+
+- The folder-window pick ("Use this folder") calls `SelectPhotoAlbumById`, which reloads inside `AMemoryRoomManager.cpp`: route that reload through `BeginCoveredReload(EMemoryRoomLoadReason::Folder)`.
+- The Space row lives entirely in the menu actor; the manager adds nothing for it.
+
+## From T7a (print motion) — for T2b, T9, T10, T11
+
+- `FMRPrintFollower::Step(Dt, Target, Eye)`, `MakeEdgeGripTarget`; `FMRPrintFlip` (`bSwapNow` at edge-on); `FMRPrintReturnFlight` (500 ms arc + 120 ms drop; `Album()` preset); `FMRPrintHangSway` (`AddSwing`, `GustGainAt`, `ApplyPose`); `FMRPrintHover`. The photo actor (T7b) wraps these: callers use the actor's print API, not the structs.
+
 ## From T6 (clothesline layout) — for T10 (clothesline actor)
 
 - `SetPosts` (or default `BuildCrescentPosts`: 4 posts, radius 300 cm, 150 degrees, rope height 178 cm), then `RebuildFromSizes` (real card sizes) or `Rebuild`.
