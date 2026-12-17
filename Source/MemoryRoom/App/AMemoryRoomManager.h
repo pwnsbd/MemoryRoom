@@ -89,6 +89,8 @@ class AMemoryRoomSkyDomeActor;
 class UAudioComponent;
 class USoundBase;
 class IMemoryRoomLayout;
+class UMemoryRoomInputComponent;
+class UMemoryRoomInputBridge;
 
 // Overnight private state and helpers, defined in the .cpp files that own them: the load-flow
 // hooks (T9, AMemoryRoomManager.cpp) and the spaces/layout wiring (T10, MemoryRoomManagerSpaces.cpp).
@@ -1302,6 +1304,14 @@ private:
 	// Typed as its base class here because the class is written after the header freeze.
 	UPROPERTY(Transient)
 	TObjectPtr<UActorComponent> HandInput;
+
+	// The one controller reader (Input/MemoryRoomInputComponent) and the temporary bridge that feeds
+	// today's consumers from it (App/MemoryRoomInputBridge, deleted in S10). Both on the player pawn.
+	UPROPERTY(Transient)
+	TObjectPtr<UMemoryRoomInputComponent> ControllerInput;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMemoryRoomInputBridge> InputBridge;
 
 	// The clothesline actor (T10), typed as its base class for the same reason.
 	UPROPERTY(Transient)

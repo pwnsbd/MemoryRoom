@@ -3,6 +3,8 @@
 
 #include "App/AMemoryRoomManager.h"
 #include "MemoryRoom.h"
+#include "App/MemoryRoomInputBridge.h"
+#include "Input/MemoryRoomInputComponent.h"
 #include "Layout/MemoryRoomSpiralLayout.h"
 #include "Spaces/MemoryRoomMeadowAnchor.h"
 #include "Spaces/MemoryRoomAlbumBookActor.h"
@@ -71,6 +73,7 @@ struct FMemoryRoomManagerOvernightFlow
 
 	static void PushFeedbackTable(AMemoryRoomManager& M, const UMemoryRoomThemeAsset* Theme);
 	static void CreateHandInput(AMemoryRoomManager& M, bool bAllowRetry);
+	static void CreateControllerInput(AMemoryRoomManager& M, bool bAllowRetry);
 	static FMemoryRoomManagerOvernightFlow& Get(AMemoryRoomManager& M);
 	static void OnBeginPlay(AMemoryRoomManager& M);
 	static bool BeginReload(AMemoryRoomManager& M, EMemoryRoomLoadReason Reason);
@@ -786,6 +789,7 @@ void AMemoryRoomManager::BeginPlay()
 	// Load flow: binds the phase listener; after a map travel, covers the build below in the dark.
 	FMemoryRoomManagerOvernightFlow::OnBeginPlay(*this);
 	FMemoryRoomManagerOvernightFlow::CreateHandInput(*this, /*bAllowRetry*/ true);
+	FMemoryRoomManagerOvernightFlow::CreateControllerInput(*this, /*bAllowRetry*/ true);
 	if (bBuildGalleryOnBeginPlay && bHasPhotoSourceChoice)
 	{
 #if PLATFORM_ANDROID
@@ -5170,6 +5174,56 @@ void FMemoryRoomManagerOvernightFlow::CreateHandInput(AMemoryRoomManager& M, boo
 	UActorComponent* Component = NewObject<UActorComponent>(Pawn, HandClass, TEXT("MemoryRoomHandInput"));
 	Component->RegisterComponent();
 	M.HandInput = Component;
+}
+
+void FMemoryRoomManagerOvernightFlow::CreateControllerInput(AMemoryRoomManager& M, bool bAllowRetry)
+{
+	if (M.ControllerInput && M.InputBridge)
+	{
+		return;
+	}
+	UWorld* World = M.GetWorld();
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	if (!Pawn)
+	{
+		if (bAllowRetry && World)
+		{
+			// The pawn can arrive a frame after the manager: try once more next tick.
+			World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(&M, [&M]()
+			{
+				CreateControllerInput(M, /*bAllowRetry*/ false);
+			}));
+		}
+		else
+		{
+			UE_LOG(LogMemoryRoom, Warning, TEXT("%s: no player pawn; controller input is not created."), *M.GetName());
+		}
+		return;
+	}
+
+	// Input first, then the bridge, so the bridge can tick after it.
+	UMemoryRoomInputComponent* Input = Pawn->FindComponentByClass<UMemoryRoomInputComponent>();
+	if (!Input)
+	{
+		Input = NewObject<UMemoryRoomInputComponent>(Pawn, TEXT("MemoryRoomInput"));
+		Input->RegisterComponent();
+	}
+	M.ControllerInput = Input;
+
+	UMemoryRoomInputBridge* Bridge = Pawn->FindComponentByClass<UMemoryRoomInputBridge>();
+	if (!Bridge)
+	{
+		Bridge = NewObject<UMemoryRoomInputBridge>(Pawn, TEXT("MemoryRoomInputBridge"));
+		// Before registering: registering on a pawn that has begun play runs BeginPlay at once.
+		Bridge->SetInput(Input);
+		Bridge->RegisterComponent();
+	}
+	else
+	{
+		Bridge->SetInput(Input);
+	}
+	M.InputBridge = Bridge;
 }
 
 IMemoryRoomLayout* AMemoryRoomManager::GetInterfaceLayout()
