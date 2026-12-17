@@ -77,8 +77,8 @@ Contract: docs/contracts/overnight-spatial.md. Spec and task table: docs/design/
 | Wave | Tasks | Owner | Status |
 |---|---|---|---|
 | design | artist, interaction, sound, architecture proposals + table talk | 4 design agents | done |
-| assets | 52+ synthesised sounds (`SourceAudio/Overnight`), props in Blender (`SourceArt/Overnight`) | sound agent, prop artist | sounds done; props running |
-| 0 | T0a shared types, T0b header declarations | builder | next |
-| 1 | T1 load flow, T2a hand logic, T3 glass, T4 feedback, T5 album layout, T6 clothesline layout, T7 print, T8 space travel, M1 AlbumRoom map | builders + editor agent | waiting on wave 0 |
-| 2 | T2b hand glue, T9 manager hooks, T10 spaces + clothesline actor, T11 album book, T12 menu table | builders | waiting on wave 1 |
-| 3 | T13 integrate, all tests, play-session checks, renders | Conductor + verifier | — |
+| assets | 52+ synthesised sounds (`SourceAudio/Overnight`), props in Blender (`SourceArt/Overnight`) | sound agent, prop artist | done (75 sounds imported under /Game/Audio/Overnight; 24 props) |
+| 0 | T0a shared types, T0b header declarations | builder | done, merged |
+| 1 | T1 load flow, T2a hand logic, T3 glass, T4 feedback, T5 album layout, T6 clothesline layout, T7 print, T8 space travel, M1 AlbumRoom map | builders + editor agent | done, merged |
+| 2 | T2b hand glue, T9 manager hooks, T10 spaces + clothesline actor, T11 album book, T12 menu table | builders | done, merged, plus T4b first-run cards and W3 integration pass; T12 menu table NOT built |
+| 3 | T13 integrate, all tests, play-session checks, renders | Conductor + verifier | 46/46 automation tests pass; play-session checks run 2026-12-17; headset verdict pending (blocks merge to main) |
