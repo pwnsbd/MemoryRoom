@@ -61,6 +61,16 @@ struct FMemoryRoomHandIntent
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Input")
 	bool bSelectReleased = false;
 
+	// Grab (grip / fist) state and edges. Pressed/Released last one frame.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Input")
+	bool bGrabDown = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Input")
+	bool bGrabPressed = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Input")
+	bool bGrabReleased = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Input")
 	float Confidence = 0.f;
 
