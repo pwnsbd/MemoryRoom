@@ -44,3 +44,17 @@ Spiral boundary, float + boundary, lantern UI flips, grab pull-in.
 | R3 | Wrist dial with photo-paper cards replaces the pucks | committed, not compiled | All five cards work in PIE |
 
 See docs/architecture.md.
+
+## Meadow map (branch `feature/meadow-map`, 2026-12-16)
+
+Contract: docs/contracts/meadow-map.md. Art direction and the positioning list are Pawan's calls.
+
+| # | Item | Owner | Status | Done when |
+|---|---|---|---|---|
+| M1 | Content audit: what the map, BP_VRPawn and code reference; proposed delete list | scout (MCP, read-only) | proposed | Pawan approves the list |
+| M2 | Fab shortlist per category (terrain, grass, flowers, trees, rocks, sky) with fabUrls, tris, LODs and licence | sonnet (MCP Fab search, no installs) | proposed | Pawan picks assets |
+| M3 | Quest 3 visual budget for UE 5.9 mobile: foliage, LODs, baked lighting, fog, sky | sonnet (web) | proposed | Numbers written into the contract |
+| M4 | Meadow anchor actor; spiral reads it, with fallback | builder (worktree) | proposed | Editor builds; PIE spiral follows the anchor |
+| M5 | Build Meadow.umap through MCP: terrain, foliage, sky, lighting bake | Conductor + Pawan | after M1–M3 | Headset verdict |
+| M6 | Delete the approved content; validate references | builder | after M1 approved | Asset validation clean |
+| M7 | Quest packaged-build perf capture | verifier | after M5 | 72 fps held |

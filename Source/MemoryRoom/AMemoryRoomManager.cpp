@@ -4,6 +4,7 @@
 #include "AMemoryRoomManager.h"
 #include "MemoryRoom.h"
 #include "Core/MemoryRoomSpiralLayout.h"
+#include "Space/MemoryRoomMeadowAnchor.h"
 
 #if PLATFORM_ANDROID
 #include "AndroidMediaStorePhotoSource.h"
@@ -146,13 +147,29 @@ FVector AMemoryRoomManager::GetHelixCenterLocation() const
 	return CachedHelixCenterLocation;
 }
 
+const AMemoryRoomMeadowAnchor* AMemoryRoomManager::GetMeadowAnchor()
+{
+	if (!bMeadowAnchorSearched)
+	{
+		bMeadowAnchorSearched = true;
+		CachedMeadowAnchor = AMemoryRoomMeadowAnchor::Find(GetWorld());
+	}
+	return CachedMeadowAnchor.Get();
+}
+
 void AMemoryRoomManager::RefreshCachedHelixCenterLocation()
 {
 	// Free locomotion means the player walks around a gallery that stays put, so the spiral
 	// must NOT chase the head - lock it to this manager's placed location.
 	if (bAllowFreeLocomotion || !bCenterHelixOnUser)
 	{
+		// A meadow anchor moves the centre (XY) to where the player is placed; Z stays as before.
 		CachedHelixCenterLocation = GetActorLocation();
+		if (const AMemoryRoomMeadowAnchor* Anchor = GetMeadowAnchor())
+		{
+			CachedHelixCenterLocation.X = Anchor->GetActorLocation().X;
+			CachedHelixCenterLocation.Y = Anchor->GetActorLocation().Y;
+		}
 		return;
 	}
 
@@ -741,7 +758,17 @@ void AMemoryRoomManager::SnapPlayerPawnToFloor()
 	// centres on the player (bCenterHelixOnUser), that drift dragged the whole layout around
 	// and pushed the static painted trees inside it. Pinning (X, Y) here makes every session
 	// start in the same spot relative to the trees and the floor.
-	const FVector RoomAnchor = GetActorLocation();
+	// A hand-built map can place a meadow anchor to choose the stand point and facing instead.
+	const AMemoryRoomMeadowAnchor* MeadowAnchor = GetMeadowAnchor();
+	const FVector RoomAnchor = MeadowAnchor ? MeadowAnchor->GetActorLocation() : GetActorLocation();
+	if (MeadowAnchor)
+	{
+		UE_LOG(LogMemoryRoom, Log, TEXT("%s using meadow anchor %s as the stand point."), *GetName(), *MeadowAnchor->GetName());
+	}
+	else
+	{
+		UE_LOG(LogMemoryRoom, Verbose, TEXT("%s found no meadow anchor; standing at the manager's location."), *GetName());
+	}
 
 	FCollisionObjectQueryParams ObjectParams;
 	ObjectParams.AddObjectTypesToQuery(ECC_WorldStatic);
@@ -774,6 +801,15 @@ void AMemoryRoomManager::SnapPlayerPawnToFloor()
 		bLocomotionFloorCaptured = true;
 		UE_LOG(LogMemoryRoom, Warning, TEXT("%s found no floor within %.0f cm below the room centre - anchored %s horizontally only."),
 			*GetName(), TraceDistance, *GetNameSafe(Pawn));
+	}
+
+	if (MeadowAnchor)
+	{
+		// Face the way the anchor points (yaw only, so the pawn stays upright).
+		FRotator Facing = Pawn->GetActorRotation();
+		Facing.Yaw = MeadowAnchor->GetActorRotation().Yaw;
+		Pawn->SetActorRotation(Facing, ETeleportType::TeleportPhysics);
+		PlayerController->SetControlRotation(FRotator(0.0f, Facing.Yaw, 0.0f));
 	}
 
 	// Rebuild the cached spiral centre from the pawn's new position straight away so the first

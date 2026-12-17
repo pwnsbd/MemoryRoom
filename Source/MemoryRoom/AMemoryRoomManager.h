@@ -80,6 +80,7 @@ class AMemoryRoomMenuActor;
 class AMemoryRoomDustActor;
 class AMemoryRoomGroundActor;
 class AMemoryRoomHallwayActor;
+class AMemoryRoomMeadowAnchor;
 class AMemoryRoomSkyButtonActor;
 class AMemoryRoomWristDialActor;
 class AMemoryRoomSkyDomeActor;
@@ -876,6 +877,11 @@ private:
 
 	FVector GetHelixCenterLocation() const;
 	void RefreshCachedHelixCenterLocation();
+
+	// The level's meadow anchor, looked up once and remembered. Null when the map has none.
+	const AMemoryRoomMeadowAnchor* GetMeadowAnchor();
+	TWeakObjectPtr<const AMemoryRoomMeadowAnchor> CachedMeadowAnchor;
+	bool bMeadowAnchorSearched = false;
 	float GetDeterministicPhotoScale(int32 PhotoIndex) const;
 	float GetEstimatedPhotoWidth(float PhotoScale) const;
 	float GetEstimatedPhotoHeight(float PhotoScale) const;
