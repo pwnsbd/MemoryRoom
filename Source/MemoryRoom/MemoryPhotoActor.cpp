@@ -784,7 +784,13 @@ struct FMemoryPhotoPrintMotionState
 
 		State.WidthAxis = PhotoRotation.RotateVector(FVector::XAxisVector);
 		State.UpAxis = MeshY * State.UpSign;
-		State.NormalAxis = PhotoRotation.RotateVector(FVector::ZAxisVector);
+		// The picture is seen from the actor's +X side (the layout turns +X toward the player), which
+		// is not always the plane mesh's +Z: the Meadow photo's plane faces away and its two-sided
+		// material is read from behind. The print's front is whichever way along the mesh normal
+		// points to +X, and paper, back and date go on the other side.
+		const FVector MeshNormal = PhotoRotation.RotateVector(FVector::ZAxisVector);
+		const bool bMeshFacesFront = MeshNormal.X >= 0.0f;
+		State.NormalAxis = bMeshFacesFront ? MeshNormal : -MeshNormal;
 
 		FVector BoundsMin = FVector::ZeroVector;
 		FVector BoundsMax = FVector::ZeroVector;
@@ -807,8 +813,9 @@ struct FMemoryPhotoPrintMotionState
 		State.SheetRotation = PhotoRotation;
 		State.TopEdgeCentre = State.SheetCentre + Up * (State.SheetHeight * 0.5f);
 		State.BackLocation = State.SheetCentre - Normal * (State.ThicknessLocal * 0.5f + State.ProudLocal);
-		// The engine plane faces +Z; half a turn about its Y makes the back face -Normal.
-		State.BackRotation = PhotoRotation * FQuat(FVector::YAxisVector, PI);
+		// The engine plane faces its +Z; the back must face -Normal. When the mesh already faces away
+		// from the front, its own rotation does; otherwise half a turn about its Y.
+		State.BackRotation = bMeshFacesFront ? PhotoRotation * FQuat(FVector::YAxisVector, PI) : PhotoRotation;
 		State.TextLocation = State.SheetCentre - Normal * (State.ThicknessLocal * 0.5f + 2.0f * State.ProudLocal)
 			- Up * (State.SheetHeight * 0.5f - BottomLocal * 0.5f);
 		// Text reads from its +X side: face away from the photo, upright along image-up.
