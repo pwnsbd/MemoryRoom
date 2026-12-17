@@ -12,6 +12,7 @@
 
 #include "Components/AudioComponent.h"
 #include "Components/InputComponent.h"
+#include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "MemoryRoomMenuActor.h"
@@ -4914,13 +4915,19 @@ void FMemoryRoomManagerOvernightFlow::ReleaseArrival(AMemoryRoomManager& M)
 void FMemoryRoomManagerOvernightFlow::PushFeedbackTable(AMemoryRoomManager& M, const UMemoryRoomThemeAsset* Theme)
 {
 	UMemoryRoomFeedbackSubsystem* Bus = UMemoryRoomFeedbackSubsystem::Get(&M);
-	if (!Bus || !Theme)
+	if (!Bus)
 	{
 		return;
 	}
-	Bus->SetTable(Theme->FeedbackTable);
+	// Themes are built at runtime and usually carry no table: use the project's default one.
+	UDataTable* Table = Theme ? Theme->FeedbackTable.Get() : nullptr;
+	if (!Table)
+	{
+		Table = LoadObject<UDataTable>(nullptr, TEXT("/Game/Audio/Overnight/DT_MemoryRoomFeedback.DT_MemoryRoomFeedback"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
+	Bus->SetTable(Table);
 	Bus->SetThemeFallback(Theme);
-	Get(M).bFeedbackTableSet = Theme->FeedbackTable != nullptr;
+	Get(M).bFeedbackTableSet = Table != nullptr;
 }
 
 void FMemoryRoomManagerOvernightFlow::CreateHandInput(AMemoryRoomManager& M, bool bAllowRetry)
