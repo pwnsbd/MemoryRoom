@@ -820,12 +820,12 @@ void AMemoryRoomManager::SnapPlayerPawnToFloor()
 void AMemoryRoomManager::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
-	// The hallway is a place to stand still: no walking and no smooth turning there. Turning
-	// your head and body still works, the same as standing in a real gallery.
+	// The hallway is a place to stand still: no walking there. Stick turning is gone everywhere
+	// (it made people dizzy, and scrolling brings any photo round to the front); turning your
+	// head and body still works, the same as standing in a real gallery.
 	const bool bInHallway = IsInHallway();
 	if (!bInHallway)
 	{
-		TickTurn(DeltaTime);
 		TickLocomotion(DeltaTime);
 	}
 	RefreshCachedHelixCenterLocation();
@@ -843,12 +843,8 @@ void AMemoryRoomManager::Tick(float DeltaTime)
 			ScrollVelocity = 0.0f;
 		}
 
-		// Turning takes priority over scrolling: a diagonal or imperfect sideways push on the same
-		// stick would otherwise rotate the room and move the gallery at once, which is a reliable
-		// way to make someone motion-sick in VR. Any real turn deflection zeroes scroll for the
-		// frame rather than blending the two.
-		const bool bTurningNow = FMath::Abs(TurnInputX) > 0.15f;
-		const float CombinedScrollInput = bTurningNow ? 0.0f : (ScrollInputAmount + HeldScrollInputAmount);
+		// The stick's sideways axis no longer turns the player, so it no longer mutes scrolling.
+		const float CombinedScrollInput = ScrollInputAmount + HeldScrollInputAmount;
 		const bool bHasScrollInput = !FMath::IsNearlyZero(CombinedScrollInput);
 		if (bHasScrollInput)
 		{
@@ -3409,7 +3405,10 @@ void AMemoryRoomManager::StopLocomotionMoveInput()
 
 void AMemoryRoomManager::SetTurnInput(float Value)
 {
-	TurnInputX = Value;
+	// Stick turning was removed (Pawan, 2026-12-16: it is dizzying, and scrolling already brings
+	// any photo to the front). The pawn Blueprint still calls this, so it stays as a no-op and
+	// TickTurn is no longer ticked.
+	TurnInputX = 0.0f;
 }
 
 void AMemoryRoomManager::StopTurnInput()
