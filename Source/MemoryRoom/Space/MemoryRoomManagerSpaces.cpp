@@ -13,8 +13,13 @@
 #include "MemoryRoom.h"
 #include "MemoryRoomDustActor.h"
 #include "MemoryRoomSkyDomeActor.h"
+#include "Space/MemoryRoomClotheslineActor.h"
 #include "Space/MemoryRoomHallwayActor.h"
 #include "Space/MemoryRoomSpaceSubsystem.h"
+#include "Space/MemoryRoomTravelSubsystem.h"
+#include "Core/MemoryRoomClotheslineLayout.h"
+#include "HAL/IConsoleManager.h"
+#include "MemoryPhotoActor.h"
 
 namespace
 {
@@ -33,7 +38,8 @@ void AMemoryRoomManager::SetUpSpaces()
 	}
 	Spaces->OnSpaceChanged.AddUniqueDynamic(this, &AMemoryRoomManager::HandleSpaceChanged);
 
-	if (bAutoSpawnHallway)
+	// The Album Room is its own map: no hallway there.
+	if (bAutoSpawnHallway && !FMemoryRoomManagerOvernightSpaces::StartsInAlbumRoom(*this))
 	{
 		if (AMemoryRoomHallwayActor* Hall = AMemoryRoomHallwayActor::FindOrSpawn(GetWorld(), HallwayActorClass))
 		{
@@ -55,13 +61,40 @@ void AMemoryRoomManager::HandleSpaceChanged(EMemoryRoomSpace NewSpace, bool bIns
 
 void AMemoryRoomManager::ApplySpace(EMemoryRoomSpace Space)
 {
+	UMemoryRoomSpaceSubsystem* Spaces = UMemoryRoomSpaceSubsystem::Get(this);
+	const bool bAlbumWorld = FMemoryRoomManagerOvernightSpaces::IsAlbumWorld(GetWorld());
+	if (bAlbumWorld)
+	{
+		// This map has no meadow and no hallway; leaving it is a map travel, not an in-world swap.
+		// Whatever was asked, stay put, and never leave the arrival cover on.
+		if (Space != EMemoryRoomSpace::AlbumRoom)
+		{
+			UE_LOG(LogMemoryRoom, Warning, TEXT("%s is in the Album Room map and cannot show %s here; staying."), *GetName(), *UMemoryRoomSpaceSubsystem::GetSpaceDisplayName(Space).ToString());
+			Space = EMemoryRoomSpace::AlbumRoom;
+		}
+	}
+	else if (Space == EMemoryRoomSpace::AlbumRoom)
+	{
+		// The Album Room lives in another map. If we are asked for it here the travel has not
+		// happened (map missing, switch off): fall back to the meadow and never stay dark.
+		UE_LOG(LogMemoryRoom, Warning, TEXT("%s was asked for the Album Room outside its map; staying in the meadow."), *GetName());
+		Space = EMemoryRoomSpace::Meadow;
+		if (Spaces)
+		{
+			Spaces->ReleaseDark(UMemoryRoomTravelSubsystem::ArrivalDarkOwner(), 0.45f);
+		}
+	}
 	if (Space == EMemoryRoomSpace::Hallway && !HallwayActor.IsValid())
 	{
 		UE_LOG(LogMemoryRoom, Warning, TEXT("%s has no hallway actor (bAutoSpawnHallway off?); staying in the meadow."), *GetName());
 		Space = EMemoryRoomSpace::Meadow;
 	}
-	if (Space == ActiveSpace && (Space == EMemoryRoomSpace::Meadow || bHasMeadowPawnTransform))
+	if (Space == ActiveSpace && (Space == EMemoryRoomSpace::Meadow || Space == EMemoryRoomSpace::AlbumRoom || bHasMeadowPawnTransform))
 	{
+		if (Space == EMemoryRoomSpace::AlbumRoom)
+		{
+			FMemoryRoomManagerOvernightSpaces::EnsureAlbumAnchor(*this);
+		}
 		return;
 	}
 
@@ -78,6 +111,10 @@ void AMemoryRoomManager::ApplySpace(EMemoryRoomSpace Space)
 	if (Space == EMemoryRoomSpace::Hallway)
 	{
 		EnterHallway();
+	}
+	else if (Space == EMemoryRoomSpace::AlbumRoom)
+	{
+		FMemoryRoomManagerOvernightSpaces::EnterAlbumRoom(*this);
 	}
 	else
 	{
@@ -315,4 +352,406 @@ void AMemoryRoomManager::TickHallway(float DeltaSeconds, float ScrollInput)
 		HallwayScrollCm = HallwayStepToCm;
 		bHallwayStepping = false;
 	}
+}
+
+// ---- Overnight (T10): the Album Room and the Meadow clothesline ----
+
+namespace
+{
+	// Actors the level author tags to place the clothesline posts (ground position of each post).
+	const FName MRSpacesB_AnchorTag(TEXT("ClotheslineAnchor"));
+	// Class path of the album anchor (another task); looked up at run time, never linked.
+	const TCHAR* const MRSpacesB_AlbumAnchorClassPath = TEXT("/Script/MemoryRoom.MemoryRoomAlbumRoomAnchor");
+	// Photos per tier page, for turning the manager's scroll into pages.
+	constexpr float MRSpacesB_PhotosPerPage = 24.0f;
+	// The lower rope: 55 cm under the upper one, its prints half a print further along.
+	constexpr float MRSpacesB_LowerDropCm = 55.0f;
+	constexpr float MRSpacesB_LowerEndMarginExtraCm = 20.0f;
+	// Long edge of the photo area, artist.md.
+	constexpr float MRSpacesB_PhotoLongEdgeCm = 36.0f;
+	constexpr float MRSpacesB_BorderSideCm = 4.0f;
+	constexpr float MRSpacesB_BorderTopBottomCm = 8.0f;
+
+	bool MRSpacesB_ClotheslineWanted(const AMemoryRoomManager& M)
+	{
+		static IConsoleVariable* MRSpacesB_Cvar = nullptr;
+		if (!MRSpacesB_Cvar)
+		{
+			MRSpacesB_Cvar = IConsoleManager::Get().FindConsoleVariable(TEXT("mr.Meadow.Layout"));
+		}
+		return MRSpacesB_Cvar && MRSpacesB_Cvar->GetInt() == 1 && M.GetActiveSpace() == EMemoryRoomSpace::Meadow;
+	}
+
+	// The clothesline layout the manager hands out, or null when the spiral (or another space) is on.
+	FMemoryRoomClotheslineLayout* MRSpacesB_GetUpper(AMemoryRoomManager& M)
+	{
+		if (!MRSpacesB_ClotheslineWanted(M))
+		{
+			return nullptr;
+		}
+		IMemoryRoomLayout* Layout = M.GetInterfaceLayout();
+		if (!Layout || FCString::Strcmp(Layout->GetLayoutName(), TEXT("Clothesline")) != 0)
+		{
+			return nullptr;
+		}
+		return static_cast<FMemoryRoomClotheslineLayout*>(Layout);
+	}
+}
+
+FMemoryRoomManagerOvernightSpaces& FMemoryRoomManagerOvernightSpaces::Get(AMemoryRoomManager& M)
+{
+	if (!M.OvernightSpaces.IsValid())
+	{
+		M.OvernightSpaces = MakePimpl<FMemoryRoomManagerOvernightSpaces>();
+	}
+	return *M.OvernightSpaces;
+}
+
+bool FMemoryRoomManagerOvernightSpaces::IsAlbumWorld(const UWorld* World)
+{
+	if (!World)
+	{
+		return false;
+	}
+	const FName Map = FMemoryRoomSpaceRules::NormalizeMapName(World->GetOutermost()->GetName());
+	return FMemoryRoomSpaceRules::LivesInMap(EMemoryRoomSpace::AlbumRoom, Map);
+}
+
+bool FMemoryRoomManagerOvernightSpaces::StartsInAlbumRoom(const AMemoryRoomManager& M)
+{
+	if (!IsAlbumWorld(M.GetWorld()))
+	{
+		return false;
+	}
+	const UMemoryRoomSpaceSubsystem* Spaces = UMemoryRoomSpaceSubsystem::Get(&M);
+	return !Spaces || Spaces->GetCurrentSpace() == EMemoryRoomSpace::AlbumRoom;
+}
+
+void FMemoryRoomManagerOvernightSpaces::EnsureAlbumAnchor(AMemoryRoomManager& M)
+{
+	UWorld* World = M.GetWorld();
+	UClass* AnchorClass = FindObject<UClass>(nullptr, MRSpacesB_AlbumAnchorClassPath);
+	if (!World || !AnchorClass)
+	{
+		static bool MRSpacesB_bWarned = false;
+		if (!MRSpacesB_bWarned)
+		{
+			MRSpacesB_bWarned = true;
+			UE_LOG(LogMemoryRoom, Warning, TEXT("%s: the album anchor class is not available; the Album Room has no seat anchor."), *M.GetName());
+		}
+		return;
+	}
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (It->IsA(AnchorClass))
+		{
+			return;
+		}
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	World->SpawnActor<AActor>(AnchorClass, M.GetActorTransform(), Params);
+	UE_LOG(LogMemoryRoom, Log, TEXT("%s spawned the album anchor (none was placed in the map)."), *M.GetName());
+}
+
+void FMemoryRoomManagerOvernightSpaces::EnterAlbumRoom(AMemoryRoomManager& M)
+{
+	// No vine, hallway or clothesline here; photos still load and the anchor exists.
+	Deactivate(M);
+	if (AMemoryRoomHallwayActor* Hall = M.HallwayActor.Get())
+	{
+		Hall->SetHallVisible(false);
+	}
+	M.bHasMeadowPawnTransform = false;
+	M.bHallwayStepping = false;
+	M.ActiveSpace = EMemoryRoomSpace::AlbumRoom;
+	EnsureAlbumAnchor(M);
+}
+
+bool FMemoryRoomManagerOvernightSpaces::ConsumeLayoutModeChange(AMemoryRoomManager& M)
+{
+	const bool bWants = MRSpacesB_ClotheslineWanted(M);
+	if (!M.OvernightSpaces.IsValid() && !bWants)
+	{
+		return false;
+	}
+	FMemoryRoomManagerOvernightSpaces& S = Get(M);
+	if (S.bWanted == bWants)
+	{
+		return false;
+	}
+	S.bWanted = bWants;
+	return true;
+}
+
+void FMemoryRoomManagerOvernightSpaces::Deactivate(AMemoryRoomManager& M)
+{
+	if (!M.OvernightSpaces.IsValid())
+	{
+		return;
+	}
+	FMemoryRoomManagerOvernightSpaces& S = *M.OvernightSpaces;
+	S.Upper = nullptr;
+	for (const TWeakObjectPtr<AMemoryPhotoActor>& Photo : S.Hanging)
+	{
+		if (AMemoryPhotoActor* Print = Photo.Get())
+		{
+			Print->SetHangPivot(false, 0.0f);
+		}
+	}
+	S.Hanging.Reset();
+	if (AActor* Actor = M.ClotheslineActor)
+	{
+		Actor->Destroy();
+	}
+	M.ClotheslineActor = nullptr;
+	if (S.bActive || S.bBuilt)
+	{
+		// Prints go back to the spiral on the next full pass.
+		M.bHasVirtualLayoutKey = false;
+		++M.HallwayLayoutRevision;
+	}
+	S.bActive = false;
+	S.bBuilt = false;
+	S.DrawnUpperPage = INDEX_NONE;
+	S.DrawnLowerPage = INDEX_NONE;
+}
+
+bool FMemoryRoomManagerOvernightSpaces::PrepareClothesline(AMemoryRoomManager& M, int32 TotalPhotos)
+{
+	FMemoryRoomClotheslineLayout* Upper = MRSpacesB_GetUpper(M);
+	if (!Upper || TotalPhotos <= 0)
+	{
+		Deactivate(M);
+		return false;
+	}
+	FMemoryRoomManagerOvernightSpaces& S = Get(M);
+	S.Upper = Upper;
+
+	uint32 Key = HashCombine(GetTypeHash(TotalPhotos), GetTypeHash(M.PhotoClass.Get()));
+	for (int32 Index = 0; Index < TotalPhotos; ++Index)
+	{
+		Key = HashCombine(Key, GetTypeHash(M.PhotoAspectRatios.IsValidIndex(Index) ? M.PhotoAspectRatios[Index] : 1.0f));
+	}
+
+	UWorld* World = M.GetWorld();
+	if (!S.bBuilt || Key != S.BuiltKey)
+	{
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+		FVector HeadLocation = FVector::ZeroVector;
+		FRotator HeadRotation = FRotator(0.0f, M.GetActorRotation().Yaw, 0.0f);
+		if (PC)
+		{
+			PC->GetPlayerViewPoint(HeadLocation, HeadRotation);
+		}
+		const FVector Viewer = Pawn ? Pawn->GetActorLocation() : M.GetActorLocation();
+		const float YawDegrees = HeadRotation.Yaw;
+
+		FMemoryRoomClotheslineSettings Base;
+		Base.ViewerPosition = Viewer;
+
+		// Posts: the level's tagged actors when there are at least two, else a crescent round the player.
+		struct FMRSpacesB_Anchor { float RelativeYaw; FVector Ground; bool bHasMesh; };
+		TArray<FMRSpacesB_Anchor> Anchors;
+		if (World)
+		{
+			for (TActorIterator<AActor> It(World); It; ++It)
+			{
+				AActor* Actor = *It;
+				if (!Actor->ActorHasTag(MRSpacesB_AnchorTag))
+				{
+					continue;
+				}
+				const FVector Ground = Actor->GetActorLocation();
+				const UStaticMeshComponent* Mesh = Actor->FindComponentByClass<UStaticMeshComponent>();
+				FMRSpacesB_Anchor Anchor;
+				Anchor.RelativeYaw = FRotator::NormalizeAxis(FMath::RadiansToDegrees(FMath::Atan2(Ground.Y - Viewer.Y, Ground.X - Viewer.X)) - YawDegrees);
+				Anchor.Ground = Ground;
+				Anchor.bHasMesh = Mesh && Mesh->GetStaticMesh();
+				Anchors.Add(Anchor);
+			}
+		}
+		TArray<FVector> Posts;
+		S.bPostsHaveMeshes = false;
+		if (Anchors.Num() >= 2)
+		{
+			Anchors.Sort([](const FMRSpacesB_Anchor& A, const FMRSpacesB_Anchor& B) { return A.RelativeYaw < B.RelativeYaw; });
+			for (const FMRSpacesB_Anchor& Anchor : Anchors)
+			{
+				Posts.Add(Anchor.Ground + FVector(0.0f, 0.0f, Base.RopeHeightAtPostsCm));
+				S.bPostsHaveMeshes |= Anchor.bHasMesh;
+			}
+		}
+		else
+		{
+			FMemoryRoomClotheslineLayout::BuildCrescentPosts(Base, Posts);
+			const FRotator Turn(0.0f, YawDegrees, 0.0f);
+			for (FVector& Post : Posts)
+			{
+				Post = Viewer + Turn.RotateVector(Post - Viewer);
+			}
+		}
+		TArray<FVector> LowerPosts = Posts;
+		for (FVector& Post : LowerPosts)
+		{
+			Post.Z -= MRSpacesB_LowerDropCm;
+		}
+
+		// Card sizes: the photo's long edge is 36 cm, plus the print border. Even photos hang on the
+		// upper rope, odd ones on the lower, so the two tiers together show about 24 per page.
+		const AMemoryPhotoActor* Defaults = M.PhotoClass ? M.PhotoClass->GetDefaultObject<AMemoryPhotoActor>() : nullptr;
+		S.PhotoScales.SetNumUninitialized(TotalPhotos);
+		TArray<FVector2D> UpperSizes;
+		TArray<FVector2D> LowerSizes;
+		for (int32 Index = 0; Index < TotalPhotos; ++Index)
+		{
+			const float Aspect = M.PhotoAspectRatios.IsValidIndex(Index) ? M.PhotoAspectRatios[Index] : 1.0f;
+			float Width = 40.0f;
+			float Height = 30.0f;
+			if (Defaults)
+			{
+				Defaults->GetDisplaySizeForAspect(Aspect, Width, Height);
+			}
+			const float Scale = MRSpacesB_PhotoLongEdgeCm / FMath::Max(FMath::Max(Width, Height), 1.0f);
+			S.PhotoScales[Index] = Scale;
+			const FVector2D Card(Width * Scale + MRSpacesB_BorderSideCm, Height * Scale + MRSpacesB_BorderTopBottomCm);
+			((Index & 1) ? LowerSizes : UpperSizes).Add(Card);
+		}
+
+		Upper->Settings = Base;
+		Upper->SetPosts(Posts);
+		Upper->RebuildFromSizes(UpperSizes);
+		S.Lower.Settings = Base;
+		S.Lower.Settings.RopeHeightAtPostsCm -= MRSpacesB_LowerDropCm;
+		S.Lower.Settings.EndMarginCm += MRSpacesB_LowerEndMarginExtraCm;
+		S.Lower.SetPosts(LowerPosts);
+		S.Lower.RebuildFromSizes(LowerSizes);
+
+		S.bBuilt = true;
+		S.BuiltKey = Key;
+		S.DrawnUpperPage = INDEX_NONE;
+		M.bHasVirtualLayoutKey = false;
+		++M.HallwayLayoutRevision;
+		UE_LOG(LogMemoryRoom, Log, TEXT("%s clothesline: %d photos, %d posts (%s), pages %d / %d."), *M.GetName(), TotalPhotos, Posts.Num(),
+			Anchors.Num() >= 2 ? TEXT("level anchors") : TEXT("default crescent"), Upper->GetPageCount(), S.Lower.GetPageCount());
+	}
+
+	AMemoryRoomClotheslineActor* Actor = Cast<AMemoryRoomClotheslineActor>(M.ClotheslineActor);
+	if (!IsValid(Actor) && World)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Params.ObjectFlags |= RF_Transient;
+		Actor = World->SpawnActor<AMemoryRoomClotheslineActor>(AMemoryRoomClotheslineActor::StaticClass(), FTransform::Identity, Params);
+		M.ClotheslineActor = Actor;
+		S.DrawnUpperPage = INDEX_NONE;
+	}
+	S.bActive = true;
+
+	if (Actor)
+	{
+		const float Scroll = GetClothesScroll(M);
+		const int32 UpperPage = Upper->GetNearestPage(Scroll);
+		const int32 LowerPage = S.Lower.GetNearestPage(Scroll);
+		if (UpperPage != S.DrawnUpperPage || LowerPage != S.DrawnLowerPage)
+		{
+			Actor->Redraw(*Upper, &S.Lower, UpperPage, LowerPage, !S.bPostsHaveMeshes);
+			S.DrawnUpperPage = UpperPage;
+			S.DrawnLowerPage = LowerPage;
+		}
+	}
+	return true;
+}
+
+float FMemoryRoomManagerOvernightSpaces::GetClothesScroll(AMemoryRoomManager& M)
+{
+	FMemoryRoomManagerOvernightSpaces& S = Get(M);
+	if (!S.Upper)
+	{
+		return 0.0f;
+	}
+	float UpperMin = 0.0f, UpperMax = 0.0f, LowerMin = 0.0f, LowerMax = 0.0f;
+	S.Upper->GetScrollLimits(UpperMin, UpperMax);
+	S.Lower.GetScrollLimits(LowerMin, LowerMax);
+	const float Low = FMath::Max(UpperMin, LowerMin);
+	const float High = FMath::Max(Low, FMath::Min(UpperMax, LowerMax));
+	// Scrolling forward through the photos turns the pages.
+	return FMath::Clamp(-M.ScrollOffset / MRSpacesB_PhotosPerPage, Low, High);
+}
+
+void FMemoryRoomManagerOvernightSpaces::GetClothesVisibleRange(AMemoryRoomManager& M, float Scroll, int32& OutFirst, int32& OutLast)
+{
+	FMemoryRoomManagerOvernightSpaces& S = Get(M);
+	int32 UpperFirst = 0, UpperLast = -1, LowerFirst = 0, LowerLast = -1;
+	if (S.Upper)
+	{
+		S.Upper->GetVisibleRange(Scroll, UpperFirst, UpperLast);
+	}
+	S.Lower.GetVisibleRange(Scroll, LowerFirst, LowerLast);
+	OutFirst = MAX_int32;
+	OutLast = -1;
+	if (UpperLast >= UpperFirst)
+	{
+		OutFirst = FMath::Min(OutFirst, UpperFirst * 2);
+		OutLast = FMath::Max(OutLast, UpperLast * 2);
+	}
+	if (LowerLast >= LowerFirst)
+	{
+		OutFirst = FMath::Min(OutFirst, LowerFirst * 2 + 1);
+		OutLast = FMath::Max(OutLast, LowerLast * 2 + 1);
+	}
+	if (OutLast < 0)
+	{
+		OutFirst = 0;
+	}
+}
+
+void FMemoryRoomManagerOvernightSpaces::EvaluateClothes(AMemoryRoomManager& M, int32 PhotoIndex, float Scroll, FMemoryRoomLayoutSlot& OutSlot)
+{
+	FMemoryRoomManagerOvernightSpaces& S = Get(M);
+	const FMemoryRoomClotheslineLayout* Layout = (PhotoIndex & 1) ? &S.Lower : S.Upper;
+	OutSlot = FMemoryRoomLayoutSlot();
+	if (Layout)
+	{
+		Layout->EvaluateSlot(PhotoIndex >> 1, Scroll, OutSlot);
+	}
+}
+
+float FMemoryRoomManagerOvernightSpaces::GetClothesBaseScale(AMemoryRoomManager& M, int32 PhotoIndex)
+{
+	const FMemoryRoomManagerOvernightSpaces& S = Get(M);
+	return S.PhotoScales.IsValidIndex(PhotoIndex) ? S.PhotoScales[PhotoIndex] : 1.0f;
+}
+
+FTransform FMemoryRoomManagerOvernightSpaces::MakeClothesTransform(const AMemoryRoomManager& M, const FMemoryRoomLayoutSlot& Slot)
+{
+	// Slot is already in world space (the layout was built from the player's world position).
+	return FTransform(Slot.Rotation + M.PhotoRotationOffset, Slot.Location, FVector::OneVector);
+}
+
+void FMemoryRoomManagerOvernightSpaces::ApplyClothesPrint(AMemoryRoomManager& M, AMemoryPhotoActor* Photo, int32 PhotoIndex, const FTransform& World)
+{
+	M.SetPhotoHome(Photo, PhotoIndex, World);
+	FMemoryRoomManagerOvernightSpaces& S = Get(M);
+	if (!S.Hanging.Contains(Photo))
+	{
+		// Pivot on the top edge, sway never above 8 degrees (the print owns the motion).
+		Photo->SetHangPivot(true, 1.0f);
+		S.Hanging.Add(Photo);
+	}
+}
+
+void AMemoryRoomManager::SetPhotoHome(AMemoryPhotoActor* Photo, int32 PhotoIndex, const FTransform& HomeWorld, int32 AlbumSpread)
+{
+	if (!Photo)
+	{
+		return;
+	}
+	FMemoryRoomPhotoHome Home;
+	Home.Space = ActiveSpace;
+	Home.PhotoIndex = PhotoIndex;
+	Home.HomeWorld = HomeWorld;
+	Home.AlbumSpread = AlbumSpread;
+	Photo->SetHome(Home);
 }
