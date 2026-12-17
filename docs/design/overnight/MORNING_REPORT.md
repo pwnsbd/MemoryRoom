@@ -16,7 +16,8 @@ The editor is closed and the editor build is current, so open the project and pl
 5. **Clothesline.** In the console: `mr.Meadow.Layout 1`. Two ropes between wooden posts, photos pegged on. `0` returns the vine. This is the answer to "the photos are just floating"; the vine stays the default until you choose.
 6. **Album Room** (menu, Space row). You sit in an armchair facing a window wall onto green hills and mountains, fire on your right with crackle and flicker, whiskey glass on the side table. The album is on a stand in front of you with collage pages. Flick the thumbstick left or right to turn a page, or point at a lower page corner and pull the trigger. Take a photo off the page; let go and it returns to its place.
 7. **Bare hands.** Put the controllers down. Point and pinch takes a photo into your hand; open the pinch and it goes home. Pinch right beside a photo to take it directly. A pinch also presses menu buttons. `mr.HandDebug 1` draws the rays.
-8. **Sound and touch.** New paper sounds for hover, pick up, settle, return and flip; page turns; pinch clicks; a whoosh on space change. Controller haptics are quiet by design (`mr.Feedback.HapticGain`, default 0.6).
+8. **The scene as menu** (off by default; console `mr.Menu.Table 1`, then press Y). A small wooden table appears beside you in place of the panel: three postcards for the spaces (Meadow, Hallway, Album room), a lantern for time of day, a crate of prints to choose a folder, a bell to reload photos, a compass to reset the view, an arrow to jump to the newest. Point and press, or pinch. In the Meadow it stands ahead-left; in the Album Room it sits to the left of the armchair. Captures: `53_menu_table_eye_fixed.png`, `58_menu_table_albumroom_final.png`.
+9. **Sound and touch.** New paper sounds for hover, pick up, settle, return and flip; page turns; pinch clicks; a whoosh on space change. Controller haptics are quiet by design (`mr.Feedback.HapticGain`, default 0.6).
 
 ## Switches (console)
 
@@ -34,12 +35,13 @@ The editor is closed and the editor build is current, so open the project and pl
 | `mr.Album.Enabled` / `mr.Album.Ambience` | 1 / 1 | the book; the fire sound and flicker |
 | `mr.Album.SeatedEyeCm` | 120 | seated eye height in the Album Room |
 | `mr.FirstRun.Enabled` | 1 | 0 = no hint cards |
+| `mr.Menu.Table` | 0 | 1 = the menu table in place of the panel |
 
 Built but **off** until you have felt them: `mr.Hands.Throw` (flick up to throw a photo large), `mr.Hands.PlaceInSpace` (leave a photo in the air), `mr.Hands.PageSwipe` (swipe a hand to turn a page), `mr.Hands.PalmSummon` (palm up + pinch opens the menu).
 
 ## What was checked, and how
 
-- 46 of 46 automated tests pass (run headless after the last change).
+- 49 of 49 automated tests pass (run headless after the last change).
 - Editor build and game build both succeed with no errors.
 - Desktop play sessions, captures in `docs/design/overnight/renders/pie/`:
   - `20_meadow_eye_view.png`: prints on the vine. `23_clothesline_eye_view.png`: clothesline.
@@ -57,7 +59,7 @@ Built but **off** until you have felt them: `mr.Hands.Throw` (flick up to throw 
 
 ## Known gaps
 
-- The "scene as menu" idea (a physical table of objects in place of the panel) was designed but **not built**. The menu is darker and readable; it is still a panel.
+- The menu table is built but kept off: it has no music-volume radio yet (no volume setting exists to call), "Choose folder" opens the panel's folder window, and nobody has used it in the headset. Whether your Y button reaches it depends on the pawn Blueprint calling the manager's menu toggle; if Y still opens the panel with `mr.Menu.Table 1`, that is the reason.
 - Hallway as a separate map: not done. The Hallway is still a space inside the Meadow map.
 - Album Room lighting is not baked; the Blender props need lightmap UVs first. Soft contact shadows under furniture do not draw on the mobile preview.
 - Reveal speed: prints flip about 8 per second, so a full window of 41 takes about 5 seconds to finish. One number to tune.

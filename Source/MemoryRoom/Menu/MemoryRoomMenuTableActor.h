@@ -105,9 +105,11 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Memory Room|Menu Table")
 	float StandingTopHeightCm = 82.f;
 	UPROPERTY(EditAnywhere, Category = "Memory Room|Menu Table")
-	float SeatedDistanceCm = 55.f;
+	// Album Room: to the left of the armchair. The right side holds the whiskey side table and the
+	// fireplace, and straight ahead is the album stand.
+	float SeatedDistanceCm = 90.f;
 	UPROPERTY(EditAnywhere, Category = "Memory Room|Menu Table")
-	float SeatedSideAngleDeg = 35.f;
+	float SeatedSideAngleDeg = -75.f;
 	UPROPERTY(EditAnywhere, Category = "Memory Room|Menu Table")
 	float SeatedTopHeightCm = 55.f;
 	UPROPERTY(EditAnywhere, Category = "Memory Room|Menu Table")
