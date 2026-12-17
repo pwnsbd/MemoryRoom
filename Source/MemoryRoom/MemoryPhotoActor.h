@@ -249,6 +249,10 @@ public:
 	// Grabbed again: stop the flight and come back to the size it was thrown at. No-op when not thrown.
 	void CancelThrowView();
 	bool IsThrownToView() const { return bThrownToView; }
+	// Grabbed back off the viewing spot and not yet let go: a gentle release sends it home, not into space.
+	bool WasTakenFromView() const { return bTakenFromView; }
+	// Leave the viewing spot and fly home (a second throw, a space change or a relayout).
+	void SendThrownHome();
 
 	// Clothesline: pivot on the top edge and sway, scaled by SwayScale; never more than HangSwayMaxDegrees.
 	void SetHangPivot(bool bHanging, float SwayScale);
@@ -677,8 +681,9 @@ private:
 
 	// --- Throw to view (V3) ---
 	void StepThrowFlight(float DeltaTime);
-	void SendThrownHome();
+	void ClearThrowViewState();
 	bool bThrownToView = false;
+	bool bTakenFromView = false;
 	bool bThrowFlying = false;
 	float ThrowFlightElapsed = 0.0f;
 	FTransform ThrowFlightStart = FTransform::Identity;

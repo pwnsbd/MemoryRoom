@@ -2008,6 +2008,7 @@ void AMemoryPhotoActor::Collapse()
 
 	bHovered = false;
 	UpdateHoverFeedback();
+	bTakenFromView = false;
 	bPendingCollapse = true;
 	bPendingMetadataFadeIn = false;
 	StartMetadataFade(false);
@@ -2814,6 +2815,7 @@ void AMemoryPhotoActor::EndHeld(EMemoryRoomReleaseKind Kind, FVector VelocityCmS
 
 void AMemoryPhotoActor::StartReturnHome()
 {
+	bTakenFromView = false;
 	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
 	if (!State)
 	{
@@ -2852,6 +2854,7 @@ void AMemoryPhotoActor::StartReturnHome()
 
 void AMemoryPhotoActor::StartSettle()
 {
+	bTakenFromView = false;
 	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
 	if (!State)
 	{
@@ -2917,7 +2920,10 @@ bool AMemoryPhotoActor::ThrowToView(const FVector& ReleaseVelocityCmS)
 	bHovered = false;
 	UpdateHoverFeedback();
 	PrintState = EMemoryRoomPrintState::Enlarged;
-	ThrowRestoreScale = GetActorScale3D();
+	// A controller grab holds the photo expanded at OriginalTransform x GrabScaleMultiplier; a re-grab
+	// applies that multiplier again, so it must start from the normal (unexpanded) size, not the held one.
+	ThrowRestoreScale = (bExpanded && bHasStoredOriginalTransform) ? OriginalTransform.GetScale3D() : GetActorScale3D();
+	bTakenFromView = false;
 	ThrowFlightStart = GetActorTransform();
 	ThrowFlightTarget = FTransform(Rotation, Location, FVector(Scale));
 	ThrowFlightVelocityCmS = ReleaseVelocityCmS;
@@ -2955,12 +2961,9 @@ void AMemoryPhotoActor::CancelThrowView()
 	{
 		return;
 	}
-	bThrowFlying = false;
-	bThrownToView = false;
-	if (MRThrowView_CurrentPhoto.Get() == this)
-	{
-		MRThrowView_CurrentPhoto.Reset();
-	}
+	ClearThrowViewState();
+	// In the hand again: its next gentle release goes home (see WasTakenFromView).
+	bTakenFromView = true;
 	SetActorScale3D(ThrowRestoreScale);
 	if (PrintState == EMemoryRoomPrintState::Enlarged)
 	{
@@ -2969,7 +2972,7 @@ void AMemoryPhotoActor::CancelThrowView()
 	UpdateTickEnabled();
 }
 
-void AMemoryPhotoActor::SendThrownHome()
+void AMemoryPhotoActor::ClearThrowViewState()
 {
 	bThrowFlying = false;
 	bThrownToView = false;
@@ -2977,6 +2980,11 @@ void AMemoryPhotoActor::SendThrownHome()
 	{
 		MRThrowView_CurrentPhoto.Reset();
 	}
+}
+
+void AMemoryPhotoActor::SendThrownHome()
+{
+	ClearThrowViewState();
 	// The return flight blends from the big print to its home transform (home scale included).
 	StartReturnHome();
 	UpdateTickEnabled();
