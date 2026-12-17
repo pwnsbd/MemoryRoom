@@ -11,6 +11,8 @@
 #include "Core/MemoryRoomSpiralLayout.h"
 #include "Space/MemoryRoomSpaceSubsystem.h"
 #include "TimerManager.h"
+#include "Templates/PimplPtr.h"
+#include "Shared/MemoryRoomOvernightTypes.h"
 #include "UObject/ObjectPtr.h"
 #include "UObject/StrongObjectPtr.h"
 #include "AMemoryRoomManager.generated.h"
@@ -86,6 +88,13 @@ class AMemoryRoomWristDialActor;
 class AMemoryRoomSkyDomeActor;
 class UAudioComponent;
 class USoundBase;
+class IMemoryRoomLayout;
+
+// Overnight private state and helpers, defined in the .cpp files that own them: the load-flow
+// hooks (T9, AMemoryRoomManager.cpp) and the spaces/layout wiring (T10, MemoryRoomManagerSpaces.cpp).
+// Both are friends, so their static helpers can reach the manager's private members.
+struct FMemoryRoomManagerOvernightFlow;
+struct FMemoryRoomManagerOvernightSpaces;
 
 UCLASS()
 class MEMORYROOM_API AMemoryRoomManager : public AActor
@@ -380,6 +389,20 @@ public:
 	// events. WorldLocation is where the one-shot is spawned.
 	void NotifyPhotoHovered(const FVector& WorldLocation);
 	void NotifyPhotoGrabbed(const FVector& WorldLocation);
+
+	// --- Overnight (architecture.md 1.2, 2, 4) ---
+
+	// Reload the photo library behind the load flow's cover (T9):
+	// if (!Flow->BeginReload(Reason, Mode, [this]{ ReloadPhotoLibrary(); })) ReloadPhotoLibrary();
+	UFUNCTION(BlueprintCallable, Category = "Memory Room|Photo Library")
+	void BeginCoveredReload(EMemoryRoomLoadReason Reason);
+
+	// The layout the active space uses through IMemoryRoomLayout: hallway, clothesline
+	// (mr.Meadow.Layout 1) or album. Null => the inline vine spiral.
+	IMemoryRoomLayout* GetInterfaceLayout();
+
+	UFUNCTION(BlueprintPure, Category = "Memory Room|Space")
+	EMemoryRoomSpace GetActiveSpace() const { return ActiveSpace; }
 
 	// TEST HELPER ONLY: loads the first discovered image into one photo actor for diagnostics.
 	// Not used by the full gallery build path.
@@ -1246,4 +1269,28 @@ private:
 	bool bGalleryScrollSuppressed = false;
 
 	FPhotoViewingState BuildPhotoViewingState(float PathIndex) const;
+
+	// --- Overnight (T9 / T10) ---
+	friend struct FMemoryRoomManagerOvernightFlow;
+	friend struct FMemoryRoomManagerOvernightSpaces;
+
+	// The layout pass is the only writer of a print's home: sets Photo's FMemoryRoomPhotoHome for
+	// the active space. Called for prints in Home and Returning.
+	void SetPhotoHome(AMemoryPhotoActor* Photo, int32 PhotoIndex, const FTransform& HomeWorld, int32 AlbumSpread = INDEX_NONE);
+
+	// Feedback call sites: the bus when it is on, else the old theme cue (PlayThemeCue).
+	void PlayFeedbackOrThemeCue(EMemoryRoomFeedback Event, const FVector& Location, USoundBase* ThemeCue, float VolumeScale) const;
+
+	// Bare-hand input (Interaction/MemoryRoomHandInputComponent), created by T9 on the player pawn.
+	// Typed as its base class here because the class is written after the header freeze.
+	UPROPERTY(Transient)
+	TObjectPtr<UActorComponent> HandInput;
+
+	// The clothesline actor (T10), typed as its base class for the same reason.
+	UPROPERTY(Transient)
+	TObjectPtr<AActor> ClotheslineActor;
+
+	// Created on first use by their owners.
+	TPimplPtr<FMemoryRoomManagerOvernightFlow> OvernightFlow;
+	TPimplPtr<FMemoryRoomManagerOvernightSpaces> OvernightSpaces;
 };

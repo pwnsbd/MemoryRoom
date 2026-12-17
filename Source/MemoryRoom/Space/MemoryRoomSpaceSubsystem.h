@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "Templates/PimplPtr.h"
 #include "MemoryRoomSpaceSubsystem.generated.h"
 
 class AMemoryRoomFadeActor;
@@ -15,8 +16,25 @@ enum class EMemoryRoomSpace : uint8
 	// The open clearing with the spiral of photos. You can walk and turn here.
 	Meadow,
 	// The infinity hallway. You stay still; the frames slide along the walls.
-	Hallway
+	Hallway,
+	// A seated room with the album on its stand. Its own map (/Game/Maps/AlbumRoom). Appended:
+	// saves store the number, so never reorder.
+	AlbumRoom
 };
+
+/** What a space is and where it lives. */
+struct FMemoryRoomSpaceInfo
+{
+	EMemoryRoomSpace Space = EMemoryRoomSpace::Meadow;
+	// Long package name of the map the space lives in. None => it lives in the Meadow map.
+	FName MapPackage = NAME_None;
+	bool bSeated = false;
+	bool bAllowLocomotion = true;
+	FText DisplayName;
+};
+
+// Overnight dark holds and map travel state; defined in the .cpp.
+struct FMemoryRoomSpaceOvernightState;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FMemoryRoomSpaceChangedSignature, EMemoryRoomSpace, NewSpace, bool, bInstant);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FMemoryRoomStillModeChangedSignature, bool, bStillMode);
@@ -40,6 +58,7 @@ public:
 	static UMemoryRoomSpaceSubsystem* Get(const UObject* WorldContext);
 
 	// --- UTickableWorldSubsystem ---
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
@@ -88,6 +107,25 @@ public:
 	float SwitchHoldSeconds = 0.08f;
 	float SwitchFadeInSeconds = 0.45f;
 
+	// --- Overnight: space table, dark holds, map travel (T8) ---
+
+	static const FMemoryRoomSpaceInfo& GetSpaceInfo(EMemoryRoomSpace Space);
+
+	// CVar on and, for a space in another map, the map is in the package list. A requested or
+	// saved space that is not available falls back to the Meadow.
+	bool IsSpaceAvailable(EMemoryRoomSpace Space) const;
+
+	// Fade to dark over OutSeconds and stay dark until every owner released it. OnDark runs once
+	// at full dark (at once when already dark).
+	void HoldDark(FName Owner, float OutSeconds, TFunction<void()> OnDark);
+	void ReleaseDark(FName Owner, float InSeconds);
+	// End of play and space switches: drop every owner's hold.
+	void ReleaseAllDark(float InSeconds);
+	bool IsHoldingDark() const;
+
+	// A hold longer than this is released with a warning, so the view never stays dark.
+	float MaxHoldDarkSeconds = 8.f;
+
 private:
 	enum class EPhase : uint8
 	{
@@ -117,4 +155,8 @@ private:
 	TFunction<void()> PendingDarkCallback;
 
 	TWeakObjectPtr<AMemoryRoomFadeActor> FadeActor;
+
+	// Overnight (T8): created on first use; a friend so its helpers can reach private members.
+	friend struct FMemoryRoomSpaceOvernightState;
+	TPimplPtr<FMemoryRoomSpaceOvernightState> OvernightState;
 };

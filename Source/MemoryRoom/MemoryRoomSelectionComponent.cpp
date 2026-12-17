@@ -1664,3 +1664,34 @@ void UMemoryRoomSelectionComponent::ClosePanorama()
 	PendingZoomAxis = 0.0f;
 	if (AMemoryRoomManager* Manager = ResolveMemoryRoomManager()) Manager->SetGalleryScrollSuppressed(false);
 }
+
+// ---- Overnight wave-0 stubs (T7/T9/T2b replace these) ----
+// Inert: controllers behave as today until T2b fills these in.
+
+void UMemoryRoomSelectionComponent::SetPointerOverride(EMemoryRoomHand Hand, const FMemoryRoomHandIntent& Intent)
+{
+	// T2b fills this
+}
+
+void UMemoryRoomSelectionComponent::ClearPointerOverride(EMemoryRoomHand Hand)
+{
+	// T2b fills this
+}
+
+bool UMemoryRoomSelectionComponent::HasPointerOverride(EMemoryRoomHand Hand) const
+{
+	// T2b fills this
+	return false;
+}
+
+void UMemoryRoomSelectionComponent::ReleaseGrabbedPhotoAs(EMemoryRoomHand Hand, EMemoryRoomReleaseKind Kind, FVector VelocityCmS)
+{
+	// T2b fills this. Until then every kind releases exactly as today.
+	ReleaseGrabbedPhoto(Hand);
+}
+
+AMemoryPhotoActor* UMemoryRoomSelectionComponent::GetGrabbedPhoto(EMemoryRoomHand Hand) const
+{
+	// T2b fills this
+	return Hand == PrimaryGrabHand ? GrabbedPhoto.Get() : nullptr;
+}

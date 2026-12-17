@@ -9,6 +9,7 @@
 #include "MemoryRoomThemeAsset.generated.h"
 
 class USoundBase;
+class UDataTable;
 
 // The built-in looks the manager can synthesise without an authored asset. Hearth is the
 // warm default; Void is a placeholder that currently just returns the cool baseline.
@@ -154,6 +155,11 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Theme|Audio")
 	FMemoryRoomAudioTheme Audio;
+
+	// The feedback bus's rows (FMemoryRoomFeedbackRow; row name = EMemoryRoomFeedback name). Empty
+	// => the bus falls back to the single cues in Audio, so the room sounds as before.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Theme|Audio", meta = (RequiredAssetDataTags = "RowStructure=/Script/MemoryRoom.MemoryRoomFeedbackRow"))
+	TObjectPtr<UDataTable> FeedbackTable = nullptr;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Theme|UI")
 	FMemoryRoomWristUIStyle WristUI;
