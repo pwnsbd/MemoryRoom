@@ -29,11 +29,174 @@
 #include "MemoryRoomPressable.h"
 #include "UObject/ConstructorHelpers.h"
 
+#include "HAL/IConsoleManager.h"
+#include "Interaction/MemoryRoomReleaseLogic.h"
+
 namespace
 {
 	const FName DefaultPointerComponentName(TEXT("SelectionRayOrigin"));
 	const FName DefaultCameraComponentName(TEXT("Camera"));
+
+	int32 MRSelB_HandIndex(EMemoryRoomHand Hand)
+	{
+		return Hand == EMemoryRoomHand::Left ? 1 : 0;
+	}
+
+	// Switches registered by the hand input component; missing (0) when it is not compiled in.
+	bool MRSelB_CVarOn(const TCHAR* Name)
+	{
+		const IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name);
+		return Var && Var->GetInt() != 0;
+	}
 }
+
+// Overnight (T2b) per-hand state: pointer overrides from bare hands, the held print's motion history and
+// the hover dwell. With no override set, none of this changes the controller path.
+struct FMemoryRoomSelectionOvernightState
+{
+	struct FHand
+	{
+		bool bOverride = false;
+		// The override's select-press edge, consumed once by the selection tick after its trace.
+		bool bPressPending = false;
+		FMemoryRoomHandIntent Intent;
+
+		TWeakObjectPtr<AMemoryPhotoActor> DwellPhoto;
+		double DwellStart = 0.0;
+		bool bDwellPending = false;
+	};
+
+	FHand Hands[2];
+
+	// The current grab came from an overridden hand: the print API (BeginHeld / SetHeldTarget / EndHeld) owns it.
+	bool bHandGrab = false;
+	double GrabStartTime = 0.0;
+	FMRMotionHistory GrabHistory;
+	FMRReleaseClassifier Classifier;
+
+	static FMemoryRoomSelectionOvernightState& Get(UMemoryRoomSelectionComponent& Component)
+	{
+		if (!Component.OvernightState.IsValid())
+		{
+			Component.OvernightState = MakePimpl<FMemoryRoomSelectionOvernightState>();
+		}
+		return *Component.OvernightState;
+	}
+
+	static bool IsHandGrab(const UMemoryRoomSelectionComponent& Component)
+	{
+		return Component.OvernightState.IsValid() && Component.OvernightState->bHandGrab && Component.GrabbedPhoto.IsValid();
+	}
+
+	static const FHand* Override(const UMemoryRoomSelectionComponent& Component, EMemoryRoomHand Hand)
+	{
+		if (!Component.OvernightState.IsValid())
+		{
+			return nullptr;
+		}
+		const FHand& H = Component.OvernightState->Hands[MRSelB_HandIndex(Hand)];
+		return H.bOverride ? &H : nullptr;
+	}
+
+	static double Now(const UMemoryRoomSelectionComponent& Component)
+	{
+		const UWorld* World = Component.GetWorld();
+		return World ? World->GetTimeSeconds() : 0.0;
+	}
+
+	// Point + pinch: the hovered print goes into the hand through the print API. One print at a time;
+	// bare hands do not join the two-hand pinch, and a pinch on the menu or a wrist control does nothing.
+	static void GrabWithHand(UMemoryRoomSelectionComponent& C, EMemoryRoomHand Hand)
+	{
+		if (C.GrabbedPhoto.IsValid())
+		{
+			return;
+		}
+		const bool bIsLeft = Hand == EMemoryRoomHand::Left;
+		TWeakObjectPtr<AMemoryRoomMenuActor>& HoveredMenuRef = bIsLeft ? C.LeftHoveredMenu : C.HoveredMenu;
+		TWeakObjectPtr<AActor>& HoveredPressableRef = bIsLeft ? C.LeftHoveredPressable : C.HoveredPressable;
+		TWeakObjectPtr<AMemoryPhotoActor>& HoveredPhotoRef = bIsLeft ? C.LeftHoveredPhoto : C.HoveredPhoto;
+		if (HoveredMenuRef.IsValid() || HoveredPressableRef.IsValid())
+		{
+			return;
+		}
+		AMemoryPhotoActor* Hovered = HoveredPhotoRef.Get();
+		if (!Hovered)
+		{
+			return;
+		}
+
+		if (AMemoryPhotoActor* CurrentExpanded = C.ExpandedPhoto.Get())
+		{
+			if (CurrentExpanded != Hovered)
+			{
+				CurrentExpanded->Collapse();
+			}
+		}
+
+		C.ResetExpandedPhotoZoom(FTransform::Identity);
+		// Marked expanded BEFORE it is held (never after): the gallery layout pass then leaves it alone and
+		// loads its full-size image, as for a controller grab. BeginHeld stops the expand animation at once.
+		Hovered->ExpandWithScale(Hovered->GetActorTransform(), 1.0f);
+		Hovered->BeginHeld(Hand);
+
+		C.GrabbedPhoto = Hovered;
+		C.ExpandedPhoto = Hovered;
+		C.PrimaryGrabHand = Hand;
+		C.bSecondaryGrabHandHeld = false;
+
+		FMemoryRoomSelectionOvernightState& S = Get(C);
+		S.bHandGrab = true;
+		S.GrabStartTime = Now(C);
+		S.GrabHistory.Reset();
+
+		if (AMemoryRoomManager* Manager = C.ResolveMemoryRoomManager())
+		{
+			Manager->NotifyPhotoGrabbed(Hovered->GetActorLocation());
+		}
+		C.UpdateHoveredPhoto(HoveredPhotoRef, nullptr, FVector::ZeroVector);
+		Hovered->OnDestroyed.AddUniqueDynamic(&C, &UMemoryRoomSelectionComponent::ClearDestroyedReferences);
+		C.OnPhotoGrabbed.Broadcast(Hovered, Hand);
+
+		if (C.bDebugSelectionLog)
+		{
+			UE_LOG(LogMemoryRoom, Log, TEXT("MemoryRoom selection: photo taken by bare %s hand %s"), bIsLeft ? TEXT("left") : TEXT("right"), *GetNameSafe(Hovered));
+		}
+	}
+
+	// Hover feedback (sound) waits HoverDwellSeconds on one photo; the visual hover stays immediate.
+	static void TickDwell(UMemoryRoomSelectionComponent& C)
+	{
+		if (!C.OvernightState.IsValid())
+		{
+			return;
+		}
+		const double T = Now(C);
+		for (int32 Index = 0; Index < 2; ++Index)
+		{
+			FHand& H = C.OvernightState->Hands[Index];
+			if (!H.bDwellPending)
+			{
+				continue;
+			}
+			const TWeakObjectPtr<AMemoryPhotoActor>& HoveredRef = Index == 1 ? C.LeftHoveredPhoto : C.HoveredPhoto;
+			AMemoryPhotoActor* Photo = H.DwellPhoto.Get();
+			if (!Photo || HoveredRef.Get() != Photo)
+			{
+				H.bDwellPending = false;
+				continue;
+			}
+			if (T - H.DwellStart >= C.HoverDwellSeconds)
+			{
+				H.bDwellPending = false;
+				if (AMemoryRoomManager* Manager = C.ResolveMemoryRoomManager())
+				{
+					Manager->NotifyPhotoHovered(Photo->GetActorLocation());
+				}
+			}
+		}
+	}
+};
 
 UMemoryRoomSelectionComponent::UMemoryRoomSelectionComponent()
 {
@@ -165,7 +328,15 @@ void UMemoryRoomSelectionComponent::EndPlay(const EEndPlayReason::Type EndPlayRe
 	ClosePanorama();
 	if (AMemoryPhotoActor* Grabbed = GrabbedPhoto.Get())
 	{
-		Grabbed->Collapse();
+		if (FMemoryRoomSelectionOvernightState::IsHandGrab(*this))
+		{
+			Grabbed->EndHeld(EMemoryRoomReleaseKind::Cancel, FVector::ZeroVector);
+			OvernightState->bHandGrab = false;
+		}
+		else
+		{
+			Grabbed->Collapse();
+		}
 	}
 	UpdateHoveredPhoto(HoveredPhoto, nullptr, FVector::ZeroVector);
 	UpdateHoveredPhoto(LeftHoveredPhoto, nullptr, FVector::ZeroVector);
@@ -205,6 +376,25 @@ void UMemoryRoomSelectionComponent::TickComponent(float DeltaTime, ELevelTick Ti
 
 	if (AMemoryPhotoActor* Grabbed = GrabbedPhoto.Get())
 	{
+		if (FMemoryRoomSelectionOvernightState::IsHandGrab(*this))
+		{
+			// Bare-hand hold: the print follows the pinch point itself (SetHeldTarget). Presses wait.
+			FMemoryRoomSelectionOvernightState& S = *OvernightState;
+			S.Hands[0].bPressPending = false;
+			S.Hands[1].bPressPending = false;
+			UpdateHoveredPhoto(HoveredPhoto, nullptr, FVector::ZeroVector);
+			UpdateHoveredPhoto(LeftHoveredPhoto, nullptr, FVector::ZeroVector);
+			UpdatePointerVisual(PointerSplineComponent, BeamSplineMeshComponent, HitIndicatorComponent, FVector::ZeroVector, FVector::ZeroVector, false, false, false, false);
+			UpdatePointerVisual(LeftPointerSplineComponent, LeftBeamSplineMeshComponent, LeftHitIndicatorComponent, FVector::ZeroVector, FVector::ZeroVector, false, false, false, false);
+			const FMemoryRoomSelectionOvernightState::FHand& H = S.Hands[MRSelB_HandIndex(PrimaryGrabHand)];
+			if (H.bOverride)
+			{
+				Grabbed->SetHeldTarget(H.Intent.GripTransform, DeltaTime);
+				S.GrabHistory.Add(FMemoryRoomSelectionOvernightState::Now(*this), H.Intent.GripTransform.GetLocation());
+			}
+			return;
+		}
+
 		USceneComponent* PrimaryPointer = (PrimaryGrabHand == EMemoryRoomHand::Left) ? LeftPointer : RightPointer;
 		USceneComponent* SecondaryPointer = (PrimaryGrabHand == EMemoryRoomHand::Left) ? RightPointer : LeftPointer;
 		UpdatePinchZoom(DeltaTime, PrimaryPointer, bSecondaryGrabHandHeld ? SecondaryPointer : nullptr);
@@ -231,6 +421,21 @@ void UMemoryRoomSelectionComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	TickHandInteraction(EMemoryRoomHand::Right, RightPointer, PointerSplineComponent, BeamSplineMeshComponent, HitIndicatorComponent, true, HoveredMenu, HoveredPressable, HoveredPhoto);
 	TickHandInteraction(EMemoryRoomHand::Left, LeftAimPointer, LeftPointerSplineComponent, LeftBeamSplineMeshComponent, LeftHitIndicatorComponent, false, LeftHoveredMenu, LeftHoveredPressable, LeftHoveredPhoto);
 
+	if (OvernightState.IsValid())
+	{
+		// Bare-hand pinch press: this tick's trace already used the rewound press ray, so the hover is the aimed one.
+		for (int32 Index = 0; Index < 2; ++Index)
+		{
+			FMemoryRoomSelectionOvernightState::FHand& H = OvernightState->Hands[Index];
+			if (H.bOverride && H.bPressPending)
+			{
+				H.bPressPending = false;
+				GrabHoveredPhoto(Index == 1 ? EMemoryRoomHand::Left : EMemoryRoomHand::Right);
+			}
+		}
+		FMemoryRoomSelectionOvernightState::TickDwell(*this);
+	}
+
 	if (AMemoryRoomManager* Manager = ResolveMemoryRoomManager())
 	{
 		// Pointing at either piece of UI, with either hand, should not also spin the gallery.
@@ -241,7 +446,9 @@ void UMemoryRoomSelectionComponent::TickComponent(float DeltaTime, ELevelTick Ti
 
 AMemoryPhotoActor* UMemoryRoomSelectionComponent::TickHandInteraction(EMemoryRoomHand Hand, USceneComponent* Pointer, USplineComponent* Spline, USplineMeshComponent* Beam, UStaticMeshComponent* HitIndicator, bool bAllowHmdFallback, TWeakObjectPtr<AMemoryRoomMenuActor>& HoveredMenuRef, TWeakObjectPtr<AActor>& HoveredPressableRef, TWeakObjectPtr<AMemoryPhotoActor>& HoveredPhotoRef)
 {
-	if (!Pointer)
+	// A bare hand replaces the controller's trace start and aim, and does not need a pointer component.
+	const FMemoryRoomSelectionOvernightState::FHand* Override = FMemoryRoomSelectionOvernightState::Override(*this, Hand);
+	if (!Pointer && !Override)
 	{
 		UpdateHoveredPhoto(HoveredPhotoRef, nullptr, FVector::ZeroVector);
 		if (HoveredMenuRef.IsValid())
@@ -258,8 +465,8 @@ AMemoryPhotoActor* UMemoryRoomSelectionComponent::TickHandInteraction(EMemoryRoo
 		return nullptr;
 	}
 
-	const FVector Start = Pointer->GetComponentLocation();
-	const FVector AimDirection = GetHandAimDirection(Hand, Pointer);
+	const FVector Start = Override ? Override->Intent.RayOrigin : Pointer->GetComponentLocation();
+	const FVector AimDirection = Override ? Override->Intent.RayDirection.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector) : GetHandAimDirection(Hand, Pointer);
 	const FVector TraceEnd = Start + AimDirection * TraceDistance;
 
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(MemoryRoomPhotoSelectionTrace), false, GetOwner());
@@ -303,7 +510,7 @@ AMemoryPhotoActor* UMemoryRoomSelectionComponent::TickHandInteraction(EMemoryRoo
 	const bool bValidPressableHit = HitPressable != nullptr && bBlockingHit && !bValidMenuHit;
 	const bool bValidPhotoHit = HitPhoto != nullptr && bBlockingHit && !bValidMenuHit && !bValidPressableHit;
 	const FVector PointerEnd = bBlockingHit ? Hit.ImpactPoint : TraceEnd;
-	const bool bPointerIsCamera = bAllowHmdFallback && Pointer == ResolveCameraComponent();
+	const bool bPointerIsCamera = !Override && bAllowHmdFallback && Pointer == ResolveCameraComponent();
 	// Suppress the hit indicator on wrist controls: the sphere is wider than a puck or card
 	// and would engulf it, and the control's own hover highlight already reads as feedback.
 	const bool bShowHitIndicator = bBlockingHit && !bValidPressableHit;
@@ -355,6 +562,13 @@ void UMemoryRoomSelectionComponent::ActivateHoveredPhoto(EMemoryRoomHand Hand)
 {
 	if (IsPanoramaOpen()) { ClosePanorama(); return; }
 
+	// A print held by a bare hand goes home through the print API, never Collapse().
+	if (FMemoryRoomSelectionOvernightState::IsHandGrab(*this))
+	{
+		ReleaseGrabbedPhotoAs(PrimaryGrabHand, EMemoryRoomReleaseKind::Cancel, FVector::ZeroVector);
+		return;
+	}
+
 	// Pulling the trigger on the hand currently holding a photo sends it straight back to the
 	// gallery instead of placing it on release - un-places it first if it was already a placed
 	// copy you re-grabbed (AMemoryRoomManager::ReturnPlacedPhotoToGallery destroys that
@@ -380,10 +594,11 @@ void UMemoryRoomSelectionComponent::ActivateHoveredPhoto(EMemoryRoomHand Hand)
 			}
 			GrabbedPhoto.Reset();
 			bSecondaryGrabHandHeld = false;
+			OnPhotoReleased.Broadcast(Grabbed, EMemoryRoomReleaseKind::Cancel, Hand);
 
 			if (bDebugSelectionLog)
 			{
-				UE_LOG(LogMemoryRoom, Log, TEXT("MemoryRoom selection: %s hand sent held photo back to the gallery"), Hand == EMemoryRoomHand::Left ? TEXT("left") : TEXT("right"));
+				UE_LOG(LogMemoryRoom, Log, TEXT("MemoryRoom selection: %s hand sent held photo back to the gallery"),Hand == EMemoryRoomHand::Left ? TEXT("left") : TEXT("right"));
 			}
 		}
 		return;
@@ -464,6 +679,12 @@ void UMemoryRoomSelectionComponent::ActivateHoveredPhoto(EMemoryRoomHand Hand)
 void UMemoryRoomSelectionComponent::GrabHoveredPhoto(EMemoryRoomHand Hand)
 {
 	if (IsPanoramaOpen()) { ClosePanorama(); return; }
+
+	if (HasPointerOverride(Hand) || FMemoryRoomSelectionOvernightState::IsHandGrab(*this))
+	{
+		FMemoryRoomSelectionOvernightState::GrabWithHand(*this, Hand);
+		return;
+	}
 
 	const bool bIsLeft = Hand == EMemoryRoomHand::Left;
 	TWeakObjectPtr<AMemoryRoomMenuActor>& HoveredMenuRef = bIsLeft ? LeftHoveredMenu : HoveredMenu;
@@ -551,6 +772,7 @@ void UMemoryRoomSelectionComponent::GrabHoveredPhoto(EMemoryRoomHand Hand)
 	}
 	UpdateHoveredPhoto(HoveredPhotoRef, nullptr, FVector::ZeroVector);
 	Hovered->OnDestroyed.AddUniqueDynamic(this, &UMemoryRoomSelectionComponent::ClearDestroyedReferences);
+	OnPhotoGrabbed.Broadcast(Hovered, Hand);
 
 	if (bDebugSelectionLog)
 	{
@@ -563,6 +785,12 @@ void UMemoryRoomSelectionComponent::ReleaseGrabbedPhoto(EMemoryRoomHand Hand)
 	AMemoryPhotoActor* Grabbed = GrabbedPhoto.Get();
 	if (!Grabbed)
 	{
+		return;
+	}
+
+	if (FMemoryRoomSelectionOvernightState::IsHandGrab(*this))
+	{
+		ReleaseGrabbedPhotoAs(Hand, EMemoryRoomReleaseKind::Auto, FVector::ZeroVector);
 		return;
 	}
 
@@ -612,6 +840,7 @@ void UMemoryRoomSelectionComponent::ReleaseGrabbedPhoto(EMemoryRoomHand Hand)
 		}
 		GrabbedPhoto.Reset();
 		bSecondaryGrabHandHeld = false;
+		OnPhotoReleased.Broadcast(Grabbed, EMemoryRoomReleaseKind::PlaceInSpace, Hand);
 
 		if (bDebugSelectionLog)
 		{
@@ -1391,10 +1620,20 @@ void UMemoryRoomSelectionComponent::UpdateHoveredPhoto(TWeakObjectPtr<AMemoryPho
 		NewHoveredPhoto->OnDestroyed.AddUniqueDynamic(this, &UMemoryRoomSelectionComponent::ClearDestroyedReferences);
 		// Kick the spark's landing flare.
 		SparkLandFlareElapsed = 0.0f;
-		// Theme hover cue, fired on the hover-changed edge.
-		if (AMemoryRoomManager* Manager = ResolveMemoryRoomManager())
+		// Theme hover cue: after HoverDwellSeconds on this photo (TickDwell); at once when the dwell is 0.
+		if (HoverDwellSeconds <= 0.0f)
 		{
-			Manager->NotifyPhotoHovered(NewHoveredPhoto->GetActorLocation());
+			if (AMemoryRoomManager* Manager = ResolveMemoryRoomManager())
+			{
+				Manager->NotifyPhotoHovered(NewHoveredPhoto->GetActorLocation());
+			}
+		}
+		else
+		{
+			FMemoryRoomSelectionOvernightState::FHand& H = FMemoryRoomSelectionOvernightState::Get(*this).Hands[&HoveredPhotoRef == &LeftHoveredPhoto ? 1 : 0];
+			H.DwellPhoto = NewHoveredPhoto;
+			H.DwellStart = FMemoryRoomSelectionOvernightState::Now(*this);
+			H.bDwellPending = true;
 		}
 	}
 
@@ -1602,6 +1841,10 @@ void UMemoryRoomSelectionComponent::ClearDestroyedReferences(AActor* DestroyedAc
 	if (GrabbedPhoto.Get() == DestroyedActor)
 	{
 		GrabbedPhoto.Reset();
+		if (OvernightState.IsValid())
+		{
+			OvernightState->bHandGrab = false;
+		}
 	}
 }
 
@@ -1627,8 +1870,16 @@ void UMemoryRoomSelectionComponent::HandlePlacedPhotoUnplaced(AMemoryPhotoActor*
 	// Still mid-hold (bExpanded) as far as the actor itself knows - nothing else is going to
 	// clear that now that this component has let go of it. Collapse() settles it, which is
 	// also what flips bExpanded back to false and lets LayoutVirtualizedGallery pick it back
-	// up into a normal wall slot on the very next layout pass.
-	Actor->Collapse();
+	// up into a normal wall slot on the very next layout pass. A bare-hand hold ends through the print API.
+	if (OvernightState.IsValid() && OvernightState->bHandGrab)
+	{
+		OvernightState->bHandGrab = false;
+		Actor->EndHeld(EMemoryRoomReleaseKind::Cancel, FVector::ZeroVector);
+	}
+	else
+	{
+		Actor->Collapse();
+	}
 
 	if (bDebugSelectionLog)
 	{
@@ -1665,33 +1916,103 @@ void UMemoryRoomSelectionComponent::ClosePanorama()
 	if (AMemoryRoomManager* Manager = ResolveMemoryRoomManager()) Manager->SetGalleryScrollSuppressed(false);
 }
 
-// ---- Overnight wave-0 stubs (T7/T9/T2b replace these) ----
-// Inert: controllers behave as today until T2b fills these in.
+// ---- Overnight (T2b): pointer overrides and release kinds ----
 
 void UMemoryRoomSelectionComponent::SetPointerOverride(EMemoryRoomHand Hand, const FMemoryRoomHandIntent& Intent)
 {
-	// T2b fills this
+	FMemoryRoomSelectionOvernightState::FHand& H = FMemoryRoomSelectionOvernightState::Get(*this).Hands[MRSelB_HandIndex(Hand)];
+	H.bOverride = true;
+	H.Intent = Intent;
+	// Edge from this tick's intent only; a press that was not consumed does not linger.
+	H.bPressPending = Intent.bSelectPressed;
 }
 
 void UMemoryRoomSelectionComponent::ClearPointerOverride(EMemoryRoomHand Hand)
 {
-	// T2b fills this
+	if (!OvernightState.IsValid())
+	{
+		return;
+	}
+	// A switch mid-grab lets go first (architecture.md 3).
+	if (OvernightState->bHandGrab && GrabbedPhoto.IsValid() && PrimaryGrabHand == Hand)
+	{
+		ReleaseGrabbedPhotoAs(Hand, EMemoryRoomReleaseKind::LetGo, FVector::ZeroVector);
+	}
+	FMemoryRoomSelectionOvernightState::FHand& H = OvernightState->Hands[MRSelB_HandIndex(Hand)];
+	H.bOverride = false;
+	H.bPressPending = false;
 }
 
 bool UMemoryRoomSelectionComponent::HasPointerOverride(EMemoryRoomHand Hand) const
 {
-	// T2b fills this
-	return false;
+	return FMemoryRoomSelectionOvernightState::Override(*this, Hand) != nullptr;
 }
 
 void UMemoryRoomSelectionComponent::ReleaseGrabbedPhotoAs(EMemoryRoomHand Hand, EMemoryRoomReleaseKind Kind, FVector VelocityCmS)
 {
-	// T2b fills this. Until then every kind releases exactly as today.
-	ReleaseGrabbedPhoto(Hand);
+	AMemoryPhotoActor* Grabbed = GrabbedPhoto.Get();
+	if (!Grabbed)
+	{
+		return;
+	}
+	if (!FMemoryRoomSelectionOvernightState::IsHandGrab(*this))
+	{
+		// Controller grabs keep today's release (placed where it was let go); ReleaseGrabbedPhoto broadcasts.
+		ReleaseGrabbedPhoto(Hand);
+		return;
+	}
+	if (Hand != PrimaryGrabHand)
+	{
+		return;
+	}
+
+	FMemoryRoomSelectionOvernightState& S = *OvernightState;
+	if (Kind == EMemoryRoomReleaseKind::Auto)
+	{
+		FMRReleaseInput Input;
+		Input.History = &S.GrabHistory;
+		Input.HeldSeconds = static_cast<float>(FMemoryRoomSelectionOvernightState::Now(*this) - S.GrabStartTime);
+		Input.ReleaseLocation = Grabbed->GetActorLocation();
+		Input.HeadLocation = Input.ReleaseLocation;
+		if (const UCameraComponent* Camera = ResolveCameraComponent())
+		{
+			Input.HeadLocation = Camera->GetComponentLocation();
+		}
+		if (!S.GrabHistory.IsEmpty())
+		{
+			Input.ReleaseLocation = S.GrabHistory.GetLatestPosition();
+		}
+		S.Classifier.Config.bThrowEnabled = MRSelB_CVarOn(TEXT("mr.Hands.Throw"));
+		S.Classifier.Config.bPlaceInSpaceEnabled = MRSelB_CVarOn(TEXT("mr.Hands.PlaceInSpace"));
+		const FMRReleaseResult Result = S.Classifier.Classify(Input);
+		Kind = Result.Kind;
+		VelocityCmS = Result.VelocityCmS;
+	}
+
+	S.bHandGrab = false;
+	S.GrabHistory.Reset();
+	GrabbedPhoto.Reset();
+	if (ExpandedPhoto.Get() == Grabbed)
+	{
+		ExpandedPhoto.Reset();
+	}
+	bSecondaryGrabHandHeld = false;
+
+	// LetGo/Auto: grace, then home. PullBack/Cancel: home at once. PlaceInSpace: stays and settles.
+	Grabbed->EndHeld(Kind, VelocityCmS);
+	OnPhotoReleased.Broadcast(Grabbed, Kind, Hand);
+
+	if (bDebugSelectionLog)
+	{
+		UE_LOG(LogMemoryRoom, Log, TEXT("MemoryRoom selection: bare %s hand released %s (kind %d, %.0f cm/s)"), Hand == EMemoryRoomHand::Left ? TEXT("left") : TEXT("right"), *GetNameSafe(Grabbed), static_cast<int32>(Kind), VelocityCmS.Size());
+	}
 }
 
 AMemoryPhotoActor* UMemoryRoomSelectionComponent::GetGrabbedPhoto(EMemoryRoomHand Hand) const
 {
-	// T2b fills this
-	return Hand == PrimaryGrabHand ? GrabbedPhoto.Get() : nullptr;
+	if (Hand == PrimaryGrabHand || bSecondaryGrabHandHeld)
+	{
+		return GrabbedPhoto.Get();
+	}
+	return nullptr;
 }
