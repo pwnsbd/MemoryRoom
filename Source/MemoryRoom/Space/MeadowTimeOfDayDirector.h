@@ -55,6 +55,27 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Meadow|Time Of Day")
 	static FName PickView(float Hour, const TArray<FMeadowTimeOfDayView>& InViews);
 
+	// Shows this view now: the other lighting levels are hidden and unloaded and this one is
+	// loaded. NAME_None goes back to following the clock. False for a view that is not in Views.
+	UFUNCTION(BlueprintCallable, Category = "Meadow|Time Of Day")
+	bool SetView(FName ViewName);
+
+	// Steps through Auto (the clock), then each view in start-hour order. Negative steps back.
+	UFUNCTION(BlueprintCallable, Category = "Meadow|Time Of Day")
+	void CycleView(int32 Direction);
+
+	// "Auto (Night)" while following the clock, otherwise the view's name.
+	UFUNCTION(BlueprintPure, Category = "Meadow|Time Of Day")
+	FString GetViewDisplayName() const;
+
 protected:
 	virtual void BeginPlay() override;
+
+private:
+	// The view the clock picks right now.
+	FName GetClockView() const;
+
+	// The view whose lighting level is showing, and whether the clock chose it.
+	FName CurrentView;
+	bool bFollowingClock = true;
 };

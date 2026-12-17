@@ -4,6 +4,7 @@
 
 #include "Components/SceneComponent.h"
 #include "Engine/LatentActionManager.h"
+#include "Engine/LevelStreaming.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/DateTime.h"
 
@@ -126,5 +127,78 @@ void AMeadowTimeOfDayDirector::BeginPlay()
 	UE_LOG(LogMeadowTimeOfDay, Log, TEXT("Chose view '%s' (%s, local hour %.2f); loading '%s'."),
 		*View->ViewName.ToString(), Why, Hour, *View->LevelName.ToString());
 
+	CurrentView = View->ViewName;
+	bFollowingClock = FCString::Strcmp(Why, TEXT("clock")) == 0;
 	UGameplayStatics::LoadStreamLevel(this, View->LevelName, true, true, FLatentActionInfo());
+}
+
+FName AMeadowTimeOfDayDirector::GetClockView() const
+{
+	const FDateTime Now = FDateTime::Now();
+	return PickView(Now.GetHour() + Now.GetMinute() / 60.0f + Now.GetSecond() / 3600.0f, Views);
+}
+
+bool AMeadowTimeOfDayDirector::SetView(FName ViewName)
+{
+	const bool bClock = ViewName.IsNone();
+	const FMeadowTimeOfDayView* View = MeadowTodFindView(Views, bClock ? GetClockView() : ViewName);
+	if (!View || View->LevelName.IsNone())
+	{
+		UE_LOG(LogMeadowTimeOfDay, Warning, TEXT("SetView: '%s' is not a view with a level."), *ViewName.ToString());
+		return false;
+	}
+
+	// Only one lighting scenario may show at a time, so every other view's level goes first.
+	for (const FMeadowTimeOfDayView& Other : Views)
+	{
+		if (Other.LevelName.IsNone() || Other.LevelName == View->LevelName)
+		{
+			continue;
+		}
+		if (ULevelStreaming* Old = UGameplayStatics::GetStreamingLevel(this, Other.LevelName))
+		{
+			Old->SetShouldBeVisible(false);
+			Old->SetShouldBeLoaded(false);
+		}
+	}
+
+	ULevelStreaming* New = UGameplayStatics::GetStreamingLevel(this, View->LevelName);
+	if (!New)
+	{
+		UE_LOG(LogMeadowTimeOfDay, Error, TEXT("SetView: no streaming level named '%s'."), *View->LevelName.ToString());
+		return false;
+	}
+	New->SetShouldBeLoaded(true);
+	New->SetShouldBeVisible(true);
+
+	CurrentView = View->ViewName;
+	bFollowingClock = bClock;
+	UE_LOG(LogMeadowTimeOfDay, Log, TEXT("Switched to view '%s' (%s)."), *CurrentView.ToString(), bClock ? TEXT("clock") : TEXT("chosen"));
+	return true;
+}
+
+void AMeadowTimeOfDayDirector::CycleView(int32 Direction)
+{
+	// Slot 0 is Auto; the rest are the views by start hour.
+	TArray<FName> Order;
+	Order.Add(NAME_None);
+	TArray<FMeadowTimeOfDayView> Sorted = Views;
+	Sorted.Sort([](const FMeadowTimeOfDayView& A, const FMeadowTimeOfDayView& B) { return A.StartHour < B.StartHour; });
+	for (const FMeadowTimeOfDayView& V : Sorted)
+	{
+		if (!V.ViewName.IsNone() && !V.LevelName.IsNone())
+		{
+			Order.Add(V.ViewName);
+		}
+	}
+
+	const int32 Current = bFollowingClock ? 0 : FMath::Max(Order.IndexOfByKey(CurrentView), 0);
+	const int32 Step = Direction < 0 ? -1 : 1;
+	SetView(Order[(Current + Step + Order.Num()) % Order.Num()]);
+}
+
+FString AMeadowTimeOfDayDirector::GetViewDisplayName() const
+{
+	const FString Name = CurrentView.IsNone() ? FString(TEXT("-")) : CurrentView.ToString();
+	return bFollowingClock ? FString::Printf(TEXT("Auto (%s)"), *Name) : Name;
 }
