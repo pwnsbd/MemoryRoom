@@ -18,15 +18,13 @@ struct MEMORYROOM_API FMRReleaseConfig
 	float VelocityWindowSeconds = 0.10f;
 	float VelocitySkipLastSeconds = 0.02f;
 
-	// Throw to enlarge (table talk, seated Album Room). Off until tuned in the headset (mr.Hands.Throw 0).
+	// Throw to view (image-viewing.md V3): this fast, with the horizontal velocity pointing away from the head
+	// (dot of its direction with the head->hand horizontal direction at least ThrowMinAwayDot). No upward
+	// requirement. The callers switch it on from mr.Hands.Throw (default 1).
 	bool bThrowEnabled = false;
 	float ThrowMinSpeedCmS = 100.f;
-	float ThrowMinElevationDeg = 35.f;
-	float ThrowMinUpwardCmS = 80.f;
+	float ThrowMinAwayDot = 0.3f;
 	float ThrowMinHeldSeconds = 0.25f;
-	// Slower seated toss also counts (interaction.md 4.3): this fast or more, at least this steep.
-	float TossMinSpeedCmS = 60.f;
-	float TossMinElevationDeg = 40.f;
 	// Over an album page the hand must be at least this high above it.
 	float ThrowMinAbovePageCm = 10.f;
 
@@ -60,7 +58,7 @@ struct MEMORYROOM_API FMRReleaseResult
 };
 
 /**
- * LetGo (goes home) by default; ThrowEnlarge on a flick up; PlaceInSpace on a still release far from the head.
+ * LetGo (goes home) by default; ThrowEnlarge on a fast release away from the head; PlaceInSpace on a still release far from the head.
  * Tracking loss maps to PlaceInSpace (release in place): the shared enum has no TrackingLost value, so
  * FMRReleaseResult::bTrackingLost carries it. Used for hands and controllers alike.
  */
