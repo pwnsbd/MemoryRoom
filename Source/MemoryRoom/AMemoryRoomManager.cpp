@@ -5,6 +5,7 @@
 #include "MemoryRoom.h"
 #include "Core/MemoryRoomSpiralLayout.h"
 #include "Space/MemoryRoomMeadowAnchor.h"
+#include "Album/MemoryRoomAlbumBookActor.h"
 
 #if PLATFORM_ANDROID
 #include "AndroidMediaStorePhotoSource.h"
@@ -904,6 +905,16 @@ void AMemoryRoomManager::Tick(float DeltaTime)
 	if (bInHallway)
 	{
 		TickHallway(DeltaTime, ScrollInputAmount + HeldScrollInputAmount);
+		ScrollInputAmount = 0.0f;
+	}
+	else if (IsAlbumBookPlacing())
+	{
+		// The Album Room has no gallery to scroll: the stick turns pages. The book folds a held
+		// stick into one turn (it re-arms only once the stick is back near centre).
+		if (AMemoryRoomAlbumBookActor* Book = Cast<AMemoryRoomAlbumBookActor>(AlbumBookOwner.Get()))
+		{
+			Book->HandleStickInput(ScrollInputAmount + HeldScrollInputAmount);
+		}
 		ScrollInputAmount = 0.0f;
 	}
 	else
