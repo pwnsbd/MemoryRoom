@@ -61,3 +61,11 @@ T0a shared types, T0b frozen headers + stubs, T1 load flow, T2a hand logic, T3 r
 - Still to do: T4b first-run actor; fire flicker; merge all; close editor, build editor target, tests; reopen, PIE checks; Lingo; push + PR (no merge); PLAN.md, lessons, budget line; morning report.
 - Editor tool notes: never call unreal-mcp list_toolsets (huge). Python: toolset `editor_toolset.toolsets.python_scripting.PythonScriptingTools`, tool `execute_python`, arg `{"script":{"language":"Python","content":...}}`, result = final expression.
 - Editor PID I started: 63440.
+
+## Update ~01:20
+- ALL builder branches merged into integration: t9, t7, t9b, t11, t2b, t10, t4b, w3 (integration pass), t7fix (print paper was on the viewer's side; fixed). 46/46 tests pass headless. Editor target built. Editor PID I started: 68260.
+- Editor work done and committed: 75 sounds + DT_MemoryRoomFeedback (17 rows), AlbumRoom map has manager, anchors, FireLight tag, armchair collision off. DefaultGame.ini cooks AlbumRoom + /Game/Audio/Overnight.
+- PIE run 1 facts: one manager per map; clothesline appears/destroys with mr.Meadow.Layout; covered reload = 1575 ms, no dark hold stuck; travel Meadow<->AlbumRoom works both ways, dark released; fire flickers; fire loop + room tone playing; hand component on pawn; first-run card shows. Captures in docs/design/overnight/renders/pie.
+- In flight: PIE run 2 (agent a319a17b58a4c96b7) confirming pictures show after t7fix; captures 20-32.
+- Not built: T12 diegetic menu table; hallway polish; Lingo logging (server not connected; entries in docs/design/overnight/lingo-pending.md).
+- Left: view run-2 captures, fix anything found; push branch; open PR (do NOT merge: headset verdict); BUDGET.md spend line; morning report (kill switches, what to try first, unverified list). Switch to Opus at 70% of the 5-hour window (62% at 01:19).
