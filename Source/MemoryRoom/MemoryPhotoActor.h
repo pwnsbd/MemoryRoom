@@ -208,9 +208,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Memory Photo|Frame")
 	void SetFrameStyle(FLinearColor FrameTint, float EdgeWidth);
 
-	// The theme's UI dressing for a photo: the gold halo shown behind it while hovered, and
-	// the glass slab plus text colours of its metadata panel. Materials assigned in the
-	// Blueprint win; only empty slots take the theme's.
+	// The theme's UI dressing for a photo: the gold halo shown behind it while hovered. A
+	// material assigned in the Blueprint wins; only an empty slot takes the theme's. Style and
+	// GlassPanel are unused now that the info card is gone.
 	void ApplyThemeUI(const FMemoryRoomWristUIStyle& Style, UMaterialInterface* HoverFrame, UMaterialInterface* GlassPanel);
 
 	// --- The print (overnight T7): the photo owns its own look and motion ---
@@ -271,24 +271,6 @@ protected:
 	// per visible photo would be far too expensive on mobile.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Memory Photo|Glow")
 	TObjectPtr<UPointLightComponent> GlowLight;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Memory Photo|Metadata")
-	TObjectPtr<USceneComponent> MetadataRoot;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Memory Photo|Metadata")
-	TObjectPtr<UStaticMeshComponent> MetadataPanelMesh;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Memory Photo|Metadata")
-	TObjectPtr<UTextRenderComponent> TitleText;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Memory Photo|Metadata")
-	TObjectPtr<UTextRenderComponent> DateText;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Memory Photo|Metadata")
-	TObjectPtr<UTextRenderComponent> LocationText;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Memory Photo|Metadata")
-	TObjectPtr<UTextRenderComponent> CaptionText;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Animation", meta = (ClampMin = "0.0"))
 	float MoveSpeed;
@@ -429,45 +411,9 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Idle Drift", meta = (ClampMin = "0.0", UIMax = "3.0"))
 	float IdleDriftSpeed = 0.32f;
 
-	// The panel of title/date/location/caption text that slides in below an opened photo. Was
-	// off by default because nothing populated it with real data (every photo showed the same
-	// "Untitled Memory", no date); PopulateMetadataFromFilePath now fills Title/Date from the
-	// file itself on every (re)assignment, so it's worth showing. Flip back off per-instance if
-	// it reads too busy.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Metadata")
-	bool bShowMetadataPanel = true;
-
-	// Overwritten by PopulateMetadataFromFilePath whenever a file is (re)assigned - editing this
-	// directly only matters until the next load.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Metadata")
-	FText PhotoTitle;
-
+	// The file's date, filled by PopulateDateFromFilePath on every (re)assignment; shown on the back of the print.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Metadata")
 	FText PhotoDate;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Metadata")
-	FText PhotoLocation;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Metadata", meta = (MultiLine = "true"))
-	FText PhotoCaption;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Metadata")
-	FVector MetadataRelativeLocation;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Metadata")
-	FVector MetadataPanelScale;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Metadata")
-	TObjectPtr<UMaterialInterface> MetadataPanelMaterial;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Metadata")
-	FName MetadataPanelOpacityParameterName;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Metadata", meta = (ClampMin = "0.01"))
-	float MetadataFadeDuration;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Metadata")
-	FColor MetadataTextColor;
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Memory Photo|Pooling")
 	void OnAssignedPhotoIndexChanged(int32 NewPhotoIndex);
@@ -581,14 +527,9 @@ private:
 	void UpdateHoverFeedback();
 	// Pushes the stored FrameTintColor / FrameEdgeWidth into the dynamic material.
 	void ApplyFrameStyleToMaterial();
-	void UpdateMetadataText();
-	void SetMetadataAlpha(float Alpha);
-	void StartMetadataFade(bool bFadeIn);
-
-	// Derives PhotoTitle/PhotoDate from the file on disk, since nothing upstream authors a
-	// title or capture date per photo. Called whenever a pooled actor is (re)assigned a file,
-	// so a reused actor's info panel never shows a previous photo's title.
-	void PopulateMetadataFromFilePath(const FString& FilePath);
+	// Derives PhotoDate from the file on disk. Called whenever a pooled actor is (re)assigned a
+	// file, so a reused actor never shows a previous photo's date on its back.
+	void PopulateDateFromFilePath(const FString& FilePath);
 	void UpdateTickEnabled();
 	// Seeded from the photo index so each photo drifts on its own phase, and so the motion
 	// is identical every run rather than looking randomly jittery.
@@ -601,9 +542,6 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> RuntimeTexture;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> DynamicMetadataPanelMaterial;
 
 	FTransform OriginalTransform;
 	FTransform LayoutTransform;
@@ -619,10 +557,6 @@ private:
 	FString AssignedStableMediaId;
 	FString AssignedContentUri;
 	float AnimationElapsed;
-	float MetadataAlpha;
-	float MetadataFadeElapsed;
-	float MetadataFadeStartAlpha;
-	float MetadataFadeTargetAlpha;
 	float LastLayoutScrollOffset;
 	// Last values pushed to DynamicMaterial, so the per-frame viewing-window update can
 	// skip redundant material writes. Reset to NaN-ish sentinels whenever the dynamic
@@ -632,11 +566,9 @@ private:
 	float PhotoBrightness = 1.0f;
 	FLinearColor FrameTintColor = FLinearColor(0.015f, 0.012f, 0.010f, 1.0f);
 	float FrameEdgeWidth = 0.0f;
-	// Which of the two UI materials came from the theme rather than the Blueprint, so a
-	// later theme can replace them but never an authored assignment.
+	// Whether the hover frame material came from the theme rather than the Blueprint, so a
+	// later theme can replace it but never an authored assignment.
 	bool bHoverFrameMaterialFromTheme = false;
-	bool bMetadataPanelMaterialFromTheme = false;
-	FColor MetadataTitleColor = FColor::White;
 	FLinearColor AveragePhotoColor = FLinearColor::White;
 	float LastAppliedGlowIntensity = -1.0f;
 	bool bGlowLightEnabled = false;
@@ -648,8 +580,6 @@ private:
 	bool bPlacedInWorld = false;
 	bool bAnimating;
 	bool bHoverFollowing;
-	bool bMetadataFading;
-	bool bPendingMetadataFadeIn;
 	bool bPendingCollapse;
 	bool bUseMaterialHover;
 	bool bTextureLoadInFlight = false;

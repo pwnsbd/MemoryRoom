@@ -1323,28 +1323,9 @@ AMemoryPhotoActor::AMemoryPhotoActor()
 	GlowLight->SetIntensity(0.0f);
 	GlowLight->SetVisibility(false);
 
-	MetadataRoot = CreateDefaultSubobject<USceneComponent>(TEXT("MetadataRoot"));
-	MetadataRoot->SetupAttachment(SceneRoot);
-
-	MetadataPanelMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MetadataPanel"));
-	MetadataPanelMesh->SetupAttachment(MetadataRoot);
-	MetadataPanelMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	MetadataPanelMesh->SetGenerateOverlapEvents(false);
-	MetadataPanelMesh->SetCastShadow(false);
-
-	TitleText = CreateDefaultSubobject<UTextRenderComponent>(TEXT("MetadataTitle"));
-	TitleText->SetupAttachment(MetadataRoot);
-	DateText = CreateDefaultSubobject<UTextRenderComponent>(TEXT("MetadataDate"));
-	DateText->SetupAttachment(MetadataRoot);
-	LocationText = CreateDefaultSubobject<UTextRenderComponent>(TEXT("MetadataLocation"));
-	LocationText->SetupAttachment(MetadataRoot);
-	CaptionText = CreateDefaultSubobject<UTextRenderComponent>(TEXT("MetadataCaption"));
-	CaptionText->SetupAttachment(MetadataRoot);
-
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> PanelMeshFinder(TEXT("/Engine/BasicShapes/Plane.Plane"));
 	if (PanelMeshFinder.Succeeded())
 	{
-		MetadataPanelMesh->SetStaticMesh(PanelMeshFinder.Object);
 		HoverFrameMesh->SetStaticMesh(PanelMeshFinder.Object);
 	}
 
@@ -1393,18 +1374,8 @@ AMemoryPhotoActor::AMemoryPhotoActor()
 	bEnableHoverOutline = false;
 	HoverCustomDepthStencilValue = 1;
 	bEnableHoverLayoutDebugLogging = false;
-	PhotoTitle = FText::FromString(TEXT("Untitled Memory"));
 	PhotoDate = FText::GetEmpty();
-	PhotoLocation = FText::GetEmpty();
-	PhotoCaption = FText::GetEmpty();
-	MetadataRelativeLocation = FVector(0.0f, 0.0f, -70.0f);
-	MetadataPanelScale = FVector(0.9f, 0.28f, 1.0f);
-	MetadataPanelOpacityParameterName = TEXT("Opacity");
-	MetadataFadeDuration = 0.18f;
-	MetadataTextColor = FColor::White;
 
-	MetadataRoot->SetRelativeLocation(MetadataRelativeLocation);
-	MetadataPanelMesh->SetRelativeScale3D(MetadataPanelScale);
 	HoverFrameMesh->SetRelativeLocation(FVector(0.0f, 0.0f, HoverFrameDepthOffset));
 	HoverFrameMesh->SetRelativeScale3D(HoverFrameScale);
 	if (HoverFrameMaterial)
@@ -1412,24 +1383,6 @@ AMemoryPhotoActor::AMemoryPhotoActor()
 		HoverFrameMesh->SetMaterial(0, HoverFrameMaterial);
 	}
 
-	UTextRenderComponent* TextComponents[] = { TitleText, DateText, LocationText, CaptionText };
-	const FVector TextLocations[] = { FVector(0.0f, -28.0f, 2.0f), FVector(0.0f, -10.0f, 2.0f), FVector(0.0f, 8.0f, 2.0f), FVector(0.0f, 28.0f, 2.0f) };
-	for (int32 Index = 0; Index < 4; ++Index)
-	{
-		if (TextComponents[Index])
-		{
-			TextComponents[Index]->SetHorizontalAlignment(EHorizTextAligment::EHTA_Center);
-			TextComponents[Index]->SetVerticalAlignment(EVerticalTextAligment::EVRTA_TextCenter);
-			TextComponents[Index]->SetWorldSize(Index == 0 ? 9.0f : 6.0f);
-			TextComponents[Index]->SetRelativeLocation(TextLocations[Index]);
-			TextComponents[Index]->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		}
-	}
-
-	MetadataAlpha = 0.0f;
-	MetadataFadeElapsed = 0.0f;
-	MetadataFadeStartAlpha = 0.0f;
-	MetadataFadeTargetAlpha = 0.0f;
 	LastLayoutScrollOffset = 0.0f;
 	PhotoMeshAspectScale = FVector::OneVector;
 	BaseVisualScale = FVector::OneVector;
@@ -1446,8 +1399,6 @@ AMemoryPhotoActor::AMemoryPhotoActor()
 	AnimationElapsed = 0.0f;
 	bAnimating = false;
 	bHoverFollowing = false;
-	bMetadataFading = false;
-	bPendingMetadataFadeIn = false;
 	bPendingCollapse = false;
 	bUseMaterialHover = false;
 }
@@ -1468,19 +1419,6 @@ void AMemoryPhotoActor::BeginPlay()
 
 	UpdatePhotoMeshAspectRatio();
 
-	if (MetadataPanelMaterial && MetadataPanelMesh)
-	{
-		MetadataPanelMesh->SetMaterial(0, MetadataPanelMaterial);
-	}
-	// The theme's glass slab is already a dynamic instance shared by every photo; a dynamic
-	// instance cannot parent another one, and the slab has no opacity parameter anyway.
-	if (MetadataPanelMesh && MetadataPanelMesh->GetMaterial(0) && !MetadataPanelMesh->GetMaterial(0)->IsA<UMaterialInstanceDynamic>())
-	{
-		DynamicMetadataPanelMaterial = MetadataPanelMesh->CreateDynamicMaterialInstance(0);
-	}
-
-	MetadataRoot->SetRelativeLocation(MetadataRelativeLocation);
-	MetadataPanelMesh->SetRelativeScale3D(MetadataPanelScale);
 	if (HoverFrameMesh)
 	{
 		HoverFrameMesh->SetRelativeLocation(FVector(0.0f, 0.0f, HoverFrameDepthOffset));
@@ -1491,8 +1429,6 @@ void AMemoryPhotoActor::BeginPlay()
 		}
 	}
 	UpdateHoverFeedback();
-	UpdateMetadataText();
-	SetMetadataAlpha(0.0f);
 
 	FMemoryPhotoPrintMotionState::BeginPlay(*this);
 }
@@ -1521,11 +1457,6 @@ void AMemoryPhotoActor::Tick(float DeltaTime)
 				bPendingCollapse = false;
 				bExpanded = false;
 			}
-			if (bPendingMetadataFadeIn)
-			{
-				bPendingMetadataFadeIn = false;
-				StartMetadataFade(true);
-			}
 		}
 	}
 	else if (bHoverFollowing && bHovered && !bExpanded)
@@ -1539,20 +1470,6 @@ void AMemoryPhotoActor::Tick(float DeltaTime)
 			&& NewRotation.AngularDistance(TargetTransform.GetRotation()) <= FMath::DegreesToRadians(RotationTolerance)
 			&& FVector::DistSquared(NewScale, TargetTransform.GetScale3D()) <= FMath::Square(ScaleTolerance);
 		bHoverFollowing = !bAlreadyAtTarget;
-	}
-
-	if (bMetadataFading)
-	{
-		MetadataFadeElapsed += FMath::Max(DeltaTime, 0.0f);
-		const float Duration = FMath::Max(MetadataFadeDuration, KINDA_SMALL_NUMBER);
-		const float Alpha = FMath::Clamp(MetadataFadeElapsed / Duration, 0.0f, 1.0f);
-		const float SmoothAlpha = Alpha * Alpha * (3.0f - 2.0f * Alpha);
-		SetMetadataAlpha(FMath::Lerp(MetadataFadeStartAlpha, MetadataFadeTargetAlpha, SmoothAlpha));
-		if (Alpha >= 1.0f)
-		{
-			bMetadataFading = false;
-			SetMetadataAlpha(MetadataFadeTargetAlpha);
-		}
 	}
 
 	if (ShouldIdleDrift())
@@ -1679,21 +1596,12 @@ bool AMemoryPhotoActor::PrepareFromFile(const FString& FilePath)
 	LoadedImageHeight = FMath::Max(HeaderHeight, 1);
 	LoadedAspectRatio = static_cast<float>(LoadedImageWidth) / static_cast<float>(LoadedImageHeight);
 	ApplyDisplaySizeFromLoadedImage();
-	PopulateMetadataFromFilePath(NormalizedFilePath);
+	PopulateDateFromFilePath(NormalizedFilePath);
 	return true;
 }
 
-void AMemoryPhotoActor::PopulateMetadataFromFilePath(const FString& FilePath)
+void AMemoryPhotoActor::PopulateDateFromFilePath(const FString& FilePath)
 {
-	// Title: the filename without its extension, with underscores/hyphens opened into spaces.
-	// Nothing upstream authors a per-photo title, so the filename is the closest thing to one -
-	// whatever the visitor (or their camera) named the memory when it was saved.
-	FString BaseName = FPaths::GetBaseFilename(FilePath);
-	BaseName.ReplaceInline(TEXT("_"), TEXT(" "));
-	BaseName.ReplaceInline(TEXT("-"), TEXT(" "));
-	BaseName.TrimStartAndEndInline();
-	PhotoTitle = BaseName.IsEmpty() ? FText::FromString(TEXT("Untitled Memory")) : FText::FromString(BaseName);
-
 	// Date: the file's own modification time on disk. This is the file's mtime, not its EXIF
 	// capture date - only orientation is parsed out of EXIF today (see ReadJpegExifOrientation)
 	// - so a copied or re-saved file shows when it landed on disk rather than when it was taken.
@@ -1704,11 +1612,6 @@ void AMemoryPhotoActor::PopulateMetadataFromFilePath(const FString& FilePath)
 		PhotoDate = FText::FromString(Timestamp.ToString(TEXT("%Y-%m-%d")));
 	}
 
-	// No source for either of these yet.
-	PhotoLocation = FText::GetEmpty();
-	PhotoCaption = FText::GetEmpty();
-
-	UpdateMetadataText();
 	FMemoryPhotoPrintMotionState::UpdateBackText(*this);
 }
 
@@ -1735,7 +1638,7 @@ void AMemoryPhotoActor::LoadImageFromFileAsync(const FString& FilePath, int32 Ma
 	// to touch PrepareFromFile again.
 	if (LoadedFilePath != NormalizedFilePath)
 	{
-		PopulateMetadataFromFilePath(NormalizedFilePath);
+		PopulateDateFromFilePath(NormalizedFilePath);
 	}
 
 	bTextureLoadInFlight = true;
@@ -1955,8 +1858,6 @@ void AMemoryPhotoActor::ExpandWithScale(const FTransform& InTargetTransform, flo
 	UpdateHoverFeedback();
 	bExpanded = true;
 	bPendingCollapse = false;
-	bPendingMetadataFadeIn = true;
-	StartMetadataFade(false);
 	UpdateExpandedTargetTransform(InTargetTransform, ScaleMultiplier, false);
 }
 
@@ -1981,11 +1882,6 @@ void AMemoryPhotoActor::UpdateExpandedTargetTransform(const FTransform& InTarget
 		AnimationElapsed = 0.0f;
 		bAnimating = false;
 		SetActorTransform(ExpandedTarget, false, nullptr, ETeleportType::TeleportPhysics);
-		if (bPendingMetadataFadeIn)
-		{
-			bPendingMetadataFadeIn = false;
-			StartMetadataFade(true);
-		}
 		UpdateTickEnabled();
 		return;
 	}
@@ -2003,8 +1899,6 @@ void AMemoryPhotoActor::Collapse()
 	bHovered = false;
 	UpdateHoverFeedback();
 	bPendingCollapse = true;
-	bPendingMetadataFadeIn = false;
-	StartMetadataFade(false);
 	StartAnimatingTo(LayoutTransform);
 }
 
@@ -2068,8 +1962,8 @@ void AMemoryPhotoActor::AssignAndroidMediaStoreRecord(int32 LogicalPhotoIndex, c
 	if (bChanged)
 	{
 		// A content:// URI isn't a real filesystem path - IFileManager's timestamp lookup just
-		// fails on it and PhotoDate stays empty, which UpdateMetadataText already handles.
-		PopulateMetadataFromFilePath(ContentUri);
+		// fails on it and PhotoDate stays empty, which the back-of-print text already handles.
+		PopulateDateFromFilePath(ContentUri);
 	}
 
 	if (bChanged)
@@ -2150,23 +2044,9 @@ void AMemoryPhotoActor::ApplyThemeUI(const FMemoryRoomWristUIStyle& Style, UMate
 		HoverFrameMaterial = HoverFrame;
 		bHoverFrameMaterialFromTheme = true;
 	}
-	if (GlassPanel && (!MetadataPanelMaterial || bMetadataPanelMaterialFromTheme))
-	{
-		MetadataPanelMaterial = GlassPanel;
-		bMetadataPanelMaterialFromTheme = true;
-		if (MetadataPanelMesh)
-		{
-			// Shared instance, applied directly: see the note in BeginPlay.
-			MetadataPanelMesh->SetMaterial(0, GlassPanel);
-			DynamicMetadataPanelMaterial = nullptr;
-		}
-	}
-
-	MetadataTextColor = Style.LabelColor.ToFColor(true);
-	MetadataTitleColor = Style.TitleColor.ToFColor(true);
+	// Style and GlassPanel fed the removed info card; the signature stays for the manager's call.
 
 	UpdateHoverFeedback();
-	SetMetadataAlpha(MetadataAlpha);
 }
 
 void AMemoryPhotoActor::ApplyFrameStyleToMaterial()
@@ -2440,11 +2320,6 @@ void AMemoryPhotoActor::StartAnimatingTo(const FTransform& NewTargetTransform)
 			bPendingCollapse = false;
 			bExpanded = false;
 		}
-		if (bPendingMetadataFadeIn)
-		{
-			bPendingMetadataFadeIn = false;
-			StartMetadataFade(true);
-		}
 		UpdateTickEnabled();
 		return;
 	}
@@ -2483,89 +2358,9 @@ void AMemoryPhotoActor::UpdateHoverFeedback()
 	FMemoryPhotoPrintMotionState::FitHoverFrame(*this);
 }
 
-void AMemoryPhotoActor::UpdateMetadataText()
-{
-	if (TitleText)
-	{
-		const FText Title = PhotoTitle.IsEmpty() ? FText::FromString(TEXT("Untitled Memory")) : PhotoTitle;
-		TitleText->SetText(IsPanoramaCandidate() ? FText::Format(NSLOCTEXT("MemoryPhoto", "PanoramaTitle", "360 | {0}"), Title) : Title);
-	}
-	if (DateText)
-	{
-		DateText->SetText(PhotoDate.IsEmpty() ? FText::GetEmpty() : FText::Format(NSLOCTEXT("MemoryPhoto", "DateLine", "Date: {0}"), PhotoDate));
-	}
-	if (LocationText)
-	{
-		LocationText->SetText(PhotoLocation.IsEmpty() ? FText::GetEmpty() : FText::Format(NSLOCTEXT("MemoryPhoto", "LocationLine", "Location: {0}"), PhotoLocation));
-	}
-	if (CaptionText)
-	{
-		CaptionText->SetText(PhotoCaption);
-	}
-}
-
-void AMemoryPhotoActor::SetMetadataAlpha(float Alpha)
-{
-	MetadataAlpha = bShowMetadataPanel ? FMath::Clamp(Alpha, 0.0f, 1.0f) : 0.0f;
-	const bool bVisible = MetadataAlpha > KINDA_SMALL_NUMBER;
-	if (MetadataRoot)
-	{
-		MetadataRoot->SetHiddenInGame(!bVisible, true);
-	}
-
-	const uint8 Alpha8 = static_cast<uint8>(FMath::RoundToInt(MetadataAlpha * 255.0f));
-	FColor TextColor = MetadataTextColor;
-	TextColor.A = Alpha8;
-	FColor TitleColor = MetadataTitleColor;
-	TitleColor.A = Alpha8;
-	UTextRenderComponent* TextComponents[] = { TitleText, DateText, LocationText, CaptionText };
-	for (UTextRenderComponent* TextComponent : TextComponents)
-	{
-		if (TextComponent)
-		{
-			TextComponent->SetTextRenderColor(TextComponent == TitleText ? TitleColor : TextColor);
-			TextComponent->SetHiddenInGame(!bVisible);
-		}
-	}
-
-	if (MetadataPanelMesh)
-	{
-		MetadataPanelMesh->SetHiddenInGame(!bVisible);
-		MetadataPanelMesh->SetRelativeScale3D(MetadataPanelScale * FMath::Lerp(0.98f, 1.0f, MetadataAlpha));
-	}
-	if (DynamicMetadataPanelMaterial && !MetadataPanelOpacityParameterName.IsNone())
-	{
-		DynamicMetadataPanelMaterial->SetScalarParameterValue(MetadataPanelOpacityParameterName, MetadataAlpha);
-		DynamicMetadataPanelMaterial->SetScalarParameterValue(TEXT("Alpha"), MetadataAlpha);
-	}
-}
-
-void AMemoryPhotoActor::StartMetadataFade(bool bFadeIn)
-{
-	if (!bShowMetadataPanel)
-	{
-		// Panel disabled: keep it fully hidden and never animate it in.
-		bMetadataFading = false;
-		bPendingMetadataFadeIn = false;
-		SetMetadataAlpha(0.0f);
-		UpdateTickEnabled();
-		return;
-	}
-
-	MetadataFadeStartAlpha = MetadataAlpha;
-	MetadataFadeTargetAlpha = bFadeIn ? 1.0f : 0.0f;
-	MetadataFadeElapsed = 0.0f;
-	bMetadataFading = !FMath::IsNearlyEqual(MetadataFadeStartAlpha, MetadataFadeTargetAlpha, KINDA_SMALL_NUMBER);
-	if (!bMetadataFading)
-	{
-		SetMetadataAlpha(MetadataFadeTargetAlpha);
-	}
-	UpdateTickEnabled();
-}
-
 void AMemoryPhotoActor::UpdateTickEnabled()
 {
-	SetActorTickEnabled(bAnimating || bHoverFollowing || bMetadataFading || ShouldIdleDrift() || FMemoryPhotoPrintMotionState::WantsTick(*this));
+	SetActorTickEnabled(bAnimating || bHoverFollowing || ShouldIdleDrift() || FMemoryPhotoPrintMotionState::WantsTick(*this));
 }
 
 bool AMemoryPhotoActor::ShouldIdleDrift() const
@@ -2822,8 +2617,6 @@ void AMemoryPhotoActor::StartReturnHome()
 	{
 		bExpanded = false;
 		bPendingCollapse = false;
-		bPendingMetadataFadeIn = false;
-		StartMetadataFade(false);
 	}
 	bHovered = false;
 	UpdateHoverFeedback();
