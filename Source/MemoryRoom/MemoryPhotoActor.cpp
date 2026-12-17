@@ -517,6 +517,9 @@ struct FMemoryPhotoPrintMotionState
 	float ProudLocal = 0.0f;
 	float LocalPerWorldCm = 1.0f;
 	bool bDateFits = false;
+	// Which way along the photo mesh's Y is image-up (+1 / -1), once known.
+	float UpSign = 1.0f;
+	bool bUpResolved = false;
 
 	// Inputs of the last layout, to skip work when nothing moved.
 	float KeyPhotoWidth = -1.0f;
@@ -738,7 +741,25 @@ struct FMemoryPhotoPrintMotionState
 		const FVector ScaleSource = Actor.bHasStoredOriginalTransform ? Actor.LayoutTransform.GetScale3D() : Actor.GetActorScale3D();
 		const float Scale = FMath::Max(ScaleSource.GetAbsMax(), 0.01f);
 
-		const bool bSame = State.bHasLayout
+		// Photo axes from its mesh: X is the width, Y the height and Z the front normal. Image-up is
+		// whichever way along Y points up in the world (photos display upright today). Decided once,
+		// from the first clearly upright pose, so a tilted layout later cannot turn the border over.
+		const FQuat PhotoRotation = State.PhotoBaseRotation;
+		const FVector MeshY = PhotoRotation.RotateVector(FVector::YAxisVector);
+		bool bJustResolvedUp = false;
+		if (!State.bUpResolved)
+		{
+			const FQuat ActorRotation = Actor.bHasStoredOriginalTransform ? Actor.LayoutTransform.GetRotation() : Actor.GetActorQuat();
+			const float WorldUp = static_cast<float>(ActorRotation.RotateVector(MeshY).Z);
+			if (FMath::Abs(WorldUp) > 0.3f)
+			{
+				State.UpSign = WorldUp < 0.0f ? -1.0f : 1.0f;
+				State.bUpResolved = true;
+				bJustResolvedUp = true;
+			}
+		}
+
+		const bool bSame = State.bHasLayout && !bJustResolvedUp
 			&& PhotoWidth == State.KeyPhotoWidth && PhotoHeight == State.KeyPhotoHeight
 			&& Border == State.KeyBorder && Bottom == State.KeyBottom
 			&& Thickness == State.KeyThickness && Scale == State.KeyScale;
@@ -761,12 +782,8 @@ struct FMemoryPhotoPrintMotionState
 		State.KeyThickness = Thickness;
 		State.KeyScale = Scale;
 
-		// Photo axes from its mesh: X is the width, Y the height and Z the front normal. Image-up is
-		// whichever way along Y points up in the actor (the layout keeps actors upright).
-		const FQuat PhotoRotation = State.PhotoBaseRotation;
-		const FVector MeshY = PhotoRotation.RotateVector(FVector::YAxisVector);
 		State.WidthAxis = PhotoRotation.RotateVector(FVector::XAxisVector);
-		State.UpAxis = MeshY.Z < -0.3f ? -MeshY : MeshY;
+		State.UpAxis = MeshY * State.UpSign;
 		State.NormalAxis = PhotoRotation.RotateVector(FVector::ZAxisVector);
 
 		FVector BoundsMin = FVector::ZeroVector;
