@@ -285,6 +285,8 @@ void AMemoryRoomMenuActor::BuildBoard()
 		Text->SetWorldSize(Size);
 		Text->SetHorizSpacingAdjust(Tracking);
 		Text->SetCastShadow(false);
+		// Never show the engine's placeholder "Text" on a label that has not been filled yet.
+		Text->SetText(FText::GetEmpty());
 		return Text;
 	};
 	auto MakeBoxAt = [this](const FString& Name, USceneComponent* Parent, const FVector& Location, const FVector& Extent) -> UBoxComponent*
