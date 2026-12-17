@@ -35,14 +35,15 @@ FMRReleaseResult FMRReleaseClassifier::Classify(const FMRReleaseInput& Input) co
 	Result.SpeedCmS = static_cast<float>(Speed);
 	Result.ElevationDeg = static_cast<float>(ElevationDeg);
 
-	const bool bFlick = Speed >= Config.ThrowMinSpeedCmS
-		&& ElevationDeg >= Config.ThrowMinElevationDeg
-		&& Velocity.Z >= Config.ThrowMinUpwardCmS;
-	const bool bSeatedToss = Speed >= Config.TossMinSpeedCmS && ElevationDeg >= Config.TossMinElevationDeg;
+	// Away from the head, judged on the ground plane: a throw toward (or past) the head is no throw.
+	const FVector2D HorizontalDir = FVector2D(Velocity.X, Velocity.Y).GetSafeNormal();
+	const FVector2D HeadToHandDir = FVector2D(Input.ReleaseLocation.X - Input.HeadLocation.X, Input.ReleaseLocation.Y - Input.HeadLocation.Y).GetSafeNormal();
+	const double AwayDot = FVector2D::DotProduct(HorizontalDir, HeadToHandDir);
+	const bool bThrow = Speed >= Config.ThrowMinSpeedCmS && AwayDot >= Config.ThrowMinAwayDot;
 	const bool bAbovePage = !Input.PagePlane.IsSet()
 		|| Input.PagePlane->PlaneDot(Input.ReleaseLocation) >= Config.ThrowMinAbovePageCm;
 
-	if (Config.bThrowEnabled && (bFlick || bSeatedToss) && bAbovePage
+	if (Config.bThrowEnabled && bThrow && bAbovePage
 		&& Input.HeldSeconds >= Config.ThrowMinHeldSeconds - MRReleaseLogic_TimeEps)
 	{
 		Result.Kind = EMemoryRoomReleaseKind::ThrowEnlarge;

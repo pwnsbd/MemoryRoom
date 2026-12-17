@@ -11,7 +11,7 @@
 // Synthetic 72 Hz frames. Expected values come from interaction.md 3, 4, 7.4 and its table talk:
 // pinch on < 1.6 cm, off > 3.0 cm tip-to-tip, 50 ms debounce both ways, scale = |wrist - index knuckle| / 9.5
 // clamped 0.8..1.25, 0.30 s lost grace, 80 ms press rewind, release velocity over 100 ms skipping 20 ms,
-// throw >= 1.0 m/s, >= 35 deg, >= 0.8 m/s up (or a seated toss >= 0.6 m/s at >= 40 deg), held >= 250 ms,
+// throw >= 1.0 m/s away from the head (image-viewing.md V3; no upward requirement), held >= 250 ms,
 // place < 0.15 m/s and > 35 cm from the head, pull-back 20 cm (or 0.8 m/s over 10 cm),
 // swipe >= 0.30 m/s and >= 7 cm within 300 ms, 0..6 cm above the page.
 
@@ -499,7 +499,7 @@ bool FMRHandTestsReleaseKinds::RunTest(const FString& Parameters)
 	TestTrue(TEXT("0.9 m/s horizontal: let go"), Classifier.Classify(In).Kind == EMemoryRoomReleaseKind::LetGo);
 
 	MRHandTests_FillHistory(History, MRHandTests_AtElevation(70.0, 50.0), HandAt);
-	TestTrue(TEXT("0.7 m/s at 50 deg: seated toss throws"), Classifier.Classify(In).Kind == EMemoryRoomReleaseKind::ThrowEnlarge);
+	TestTrue(TEXT("0.7 m/s at 50 deg: below 1 m/s, let go (V3 dropped the seated toss)"), Classifier.Classify(In).Kind == EMemoryRoomReleaseKind::LetGo);
 
 	MRHandTests_FillHistory(History, MRHandTests_AtElevation(50.0, 60.0), HandAt);
 	TestTrue(TEXT("0.5 m/s up: too slow to throw"), Classifier.Classify(In).Kind == EMemoryRoomReleaseKind::LetGo);

@@ -13,6 +13,7 @@
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Interaction/MemoryRoomThrowView.h"
 #include "Feedback/MemoryRoomFeedbackSubsystem.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
@@ -1437,6 +1438,11 @@ void AMemoryPhotoActor::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
+	if (bThrowFlying)
+	{
+		StepThrowFlight(DeltaTime);
+	}
+
 	if (bAnimating)
 	{
 		AnimationElapsed += FMath::Max(DeltaTime, 0.0f);
@@ -2360,7 +2366,7 @@ void AMemoryPhotoActor::UpdateHoverFeedback()
 
 void AMemoryPhotoActor::UpdateTickEnabled()
 {
-	SetActorTickEnabled(bAnimating || bHoverFollowing || ShouldIdleDrift() || FMemoryPhotoPrintMotionState::WantsTick(*this));
+	SetActorTickEnabled(bThrowFlying || bAnimating || bHoverFollowing || ShouldIdleDrift() || FMemoryPhotoPrintMotionState::WantsTick(*this));
 }
 
 bool AMemoryPhotoActor::ShouldIdleDrift() const
@@ -2493,6 +2499,7 @@ void AMemoryPhotoActor::SetHome(const FMemoryRoomPhotoHome& Home)
 
 void AMemoryPhotoActor::BeginHeld(EMemoryRoomHand Hand)
 {
+	CancelThrowView();
 	PrintHeldHand = Hand;
 	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
 	if (!State)
@@ -2548,12 +2555,15 @@ void AMemoryPhotoActor::SetHeldTarget(const FTransform& GripWorld, float Dt)
 
 void AMemoryPhotoActor::EndHeld(EMemoryRoomReleaseKind Kind, FVector VelocityCmS)
 {
-	static_cast<void>(VelocityCmS);
 	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
 	if (!State)
 	{
 		PrintState = EMemoryRoomPrintState::Home;
-		if (Kind != EMemoryRoomReleaseKind::PlaceInSpace && Kind != EMemoryRoomReleaseKind::ThrowEnlarge)
+		if (Kind == EMemoryRoomReleaseKind::ThrowEnlarge && ThrowToView(VelocityCmS))
+		{
+			return;
+		}
+		if (Kind != EMemoryRoomReleaseKind::PlaceInSpace)
 		{
 			StartReturnHome();
 		}
@@ -2564,6 +2574,11 @@ void AMemoryPhotoActor::EndHeld(EMemoryRoomReleaseKind Kind, FVector VelocityCmS
 		return;
 	}
 	FMemoryPhotoPrintMotionState::SetFlexAmount(*this, *State, 0.0f);
+	if (Kind == EMemoryRoomReleaseKind::ThrowEnlarge && !ThrowToView(VelocityCmS))
+	{
+		// No camera to throw toward: today's let-go.
+		Kind = EMemoryRoomReleaseKind::LetGo;
+	}
 
 	switch (Kind)
 	{
@@ -2572,8 +2587,7 @@ void AMemoryPhotoActor::EndHeld(EMemoryRoomReleaseKind Kind, FVector VelocityCmS
 		StartSettle();
 		break;
 	case EMemoryRoomReleaseKind::ThrowEnlarge:
-		// The caller (album / throw) places the enlarged print.
-		PrintState = EMemoryRoomPrintState::Enlarged;
+		// ThrowToView set Enlarged and started the flight to the viewing spot.
 		break;
 	case EMemoryRoomReleaseKind::PullBack:
 	case EMemoryRoomReleaseKind::Cancel:
@@ -2639,6 +2653,125 @@ void AMemoryPhotoActor::StartSettle()
 	FMemoryPhotoPrintMotionState::ApplyConfigs(*this, *State);
 	const FTransform Here = GetActorTransform();
 	State->Settle.Start(Here, Here);
+	UpdateTickEnabled();
+}
+
+namespace
+{
+	// The one photo thrown to view at a time.
+	TWeakObjectPtr<AMemoryPhotoActor> MRThrowView_CurrentPhoto;
+}
+
+bool AMemoryPhotoActor::ThrowToView(const FVector& ReleaseVelocityCmS)
+{
+	const UWorld* World = GetWorld();
+	const APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+	if (!Controller || !Controller->PlayerCameraManager)
+	{
+		return false;
+	}
+	const FVector Head = Controller->PlayerCameraManager->GetCameraLocation();
+	const FVector HeadForward = Controller->PlayerCameraManager->GetCameraRotation().Vector();
+
+	if (AMemoryPhotoActor* Previous = MRThrowView_CurrentPhoto.Get())
+	{
+		if (Previous != this && Previous->bThrownToView)
+		{
+			Previous->SendThrownHome();
+		}
+	}
+
+	// The sheet in actor-local space. Without the print, the picture faces the actor's +X, upright along +Z.
+	FVector FrontLocal = FVector::XAxisVector;
+	FVector UpLocal = FVector::ZAxisVector;
+	FVector CentreLocal = FVector::ZeroVector;
+	float SheetWidth = GetDisplayWidth();
+	float SheetHeight = GetDisplayHeight();
+	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
+	if (State)
+	{
+		FMemoryPhotoPrintMotionState::StopMotion(*this, *State);
+		FrontLocal = State->NormalAxis;
+		UpLocal = State->UpAxis;
+		CentreLocal = State->SheetCentre;
+		SheetWidth = State->SheetWidth;
+		SheetHeight = State->SheetHeight;
+	}
+
+	const FMRThrowViewConfig Config;
+	const float Aspect = SheetHeight > KINDA_SMALL_NUMBER ? SheetWidth / SheetHeight : 1.0f;
+	const FMRThrowViewTarget View = MemoryRoomThrowView::ComputeViewTarget(Head, HeadForward, GetActorLocation(), ReleaseVelocityCmS, Aspect, Config);
+	const float Scale = MemoryRoomThrowView::ScaleForSheetWidth(SheetWidth, Config);
+	const FQuat Rotation = View.Rotation * FRotationMatrix::MakeFromXZ(FrontLocal, UpLocal).ToQuat().Inverse();
+	const FVector Location = View.Location - Rotation.RotateVector(CentreLocal * Scale);
+
+	bAnimating = false;
+	bHoverFollowing = false;
+	bHovered = false;
+	UpdateHoverFeedback();
+	PrintState = EMemoryRoomPrintState::Enlarged;
+	ThrowRestoreScale = GetActorScale3D();
+	ThrowFlightStart = GetActorTransform();
+	ThrowFlightTarget = FTransform(Rotation, Location, FVector(Scale));
+	ThrowFlightVelocityCmS = ReleaseVelocityCmS;
+	ThrowFlightElapsed = 0.0f;
+	bThrowFlying = true;
+	bThrownToView = true;
+	MRThrowView_CurrentPhoto = this;
+	FMemoryPhotoPrintMotionState::PlayFeedback(*this, EMemoryRoomFeedback::PhotoThrowEnlarge);
+	UpdateTickEnabled();
+	return true;
+}
+
+void AMemoryPhotoActor::StepThrowFlight(float DeltaTime)
+{
+	const FMRThrowViewConfig Config;
+	ThrowFlightElapsed += FMath::Max(DeltaTime, 0.0f);
+	const float Alpha = FMath::Clamp(ThrowFlightElapsed / FMath::Max(Config.FlightSeconds, KINDA_SMALL_NUMBER), 0.0f, 1.0f);
+	if (Alpha >= 1.0f)
+	{
+		bThrowFlying = false;
+		SetActorTransform(ThrowFlightTarget, false, nullptr, ETeleportType::TeleportPhysics);
+		return;
+	}
+	const float Eased = MemoryRoomThrowView::EaseOut(Alpha);
+	const FVector Location = MemoryRoomThrowView::EvaluateFlightLocation(
+		ThrowFlightStart.GetLocation(), ThrowFlightTarget.GetLocation(), ThrowFlightVelocityCmS, Alpha, Config);
+	const FQuat Rotation = FQuat::Slerp(ThrowFlightStart.GetRotation(), ThrowFlightTarget.GetRotation(), Eased);
+	const FVector Scale = FMath::Lerp(ThrowFlightStart.GetScale3D(), ThrowFlightTarget.GetScale3D(), Eased);
+	SetActorTransform(FTransform(Rotation, Location, Scale), false, nullptr, ETeleportType::TeleportPhysics);
+}
+
+void AMemoryPhotoActor::CancelThrowView()
+{
+	if (!bThrownToView && !bThrowFlying)
+	{
+		return;
+	}
+	bThrowFlying = false;
+	bThrownToView = false;
+	if (MRThrowView_CurrentPhoto.Get() == this)
+	{
+		MRThrowView_CurrentPhoto.Reset();
+	}
+	SetActorScale3D(ThrowRestoreScale);
+	if (PrintState == EMemoryRoomPrintState::Enlarged)
+	{
+		PrintState = EMemoryRoomPrintState::Home;
+	}
+	UpdateTickEnabled();
+}
+
+void AMemoryPhotoActor::SendThrownHome()
+{
+	bThrowFlying = false;
+	bThrownToView = false;
+	if (MRThrowView_CurrentPhoto.Get() == this)
+	{
+		MRThrowView_CurrentPhoto.Reset();
+	}
+	// The return flight blends from the big print to its home transform (home scale included).
+	StartReturnHome();
 	UpdateTickEnabled();
 }
 
