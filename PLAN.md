@@ -58,3 +58,14 @@ Contract: docs/contracts/meadow-map.md. Art direction and the positioning list a
 | M5 | Build Meadow.umap through MCP: terrain, foliage, sky, lighting bake | Conductor + Pawan | after M1–M3 | Headset verdict |
 | M6 | Delete the approved content; validate references | builder | after M1 approved | Asset validation clean |
 | M7 | Quest packaged-build perf capture | verifier | after M5 | 72 fps held |
+## Meadow time-of-day views (branch `feature/meadow-time-of-day`, 2026-12-16)
+
+Contract: docs/contracts/meadow-map.md, section "Time-of-day views".
+
+| Task | Owner | Files | Done when |
+|---|---|---|---|
+| T1 Director actor + PickView tests | builder (sonnet) | Source/MemoryRoom/MeadowTimeOfDayDirector.h/.cpp, Source/MemoryRoom/Tests/MeadowTimeOfDayTests.cpp | code written; compiled by the Conductor at T5 |
+| T2 Split Evening into a scenario sublevel | Conductor (MCP) | Content/Maps/Meadow*, Meadow_Evening | Evening renders as before |
+| T3 Morning and Day scenarios | Conductor (MCP) | Content/Maps/Meadow_Morning, Meadow_Day | baked, rendered |
+| T4 Night: stars + campfire | Conductor (MCP) | Content/Maps/Meadow_Night, Meadow_Sky | baked, rendered |
+| T5 Rebuild editor, place director, check all four | Conductor | Meadow.umap | ForcedView shows each view in PIE |
