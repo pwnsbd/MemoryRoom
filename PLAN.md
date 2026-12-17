@@ -82,3 +82,19 @@ Contract: docs/contracts/overnight-spatial.md. Spec and task table: docs/design/
 | 1 | T1 load flow, T2a hand logic, T3 glass, T4 feedback, T5 album layout, T6 clothesline layout, T7 print, T8 space travel, M1 AlbumRoom map | builders + editor agent | done, merged |
 | 2 | T2b hand glue, T9 manager hooks, T10 spaces + clothesline actor, T11 album book, T12 menu table | builders | done, merged, plus T4b first-run cards, W3 integration pass, T12 menu table (behind mr.Menu.Table, off) |
 | 3 | T13 integrate, all tests, play-session checks, renders | Conductor + verifier | 49/49 automation tests pass; play-session checks run 2026-12-17; headset verdict pending (blocks merge to main) |
+
+## Image viewing (2026-12-17, after Pawan's first headset look)
+
+Pawan's order: image viewing first, cabin beautifying after. Contract: docs/contracts/image-viewing.md. Branches start from `integration/2026-12-17` (PR #15); each PR targets that branch.
+
+| Task | What | Owner | Status |
+|---|---|---|---|
+| V1 | Remove the info card under a held photo; the bordered print stays | builder | pending |
+| V2 | Real tracked hands: Meta's hand mesh following his fingers, no gloves | builder | pending |
+| V3 | Throw a held photo and it flies out and stays big at a distance to view; pinch-and-pull brings it back | builder | pending |
+| V4 | Menu opens without the folder browser; it appears only on Choose folder | builder | pending |
+| V5 | Meta-style pointer: short fading ray + small cursor dot, no arrow | builder | pending |
+
+Queued after the viewing PRs get a headset verdict:
+- Cabin assets: replace the low-quality props with real high-quality assets (Fab/Megascans or similar).
+- Cabin layout: armchair on the left side of the big window, angled to look outside, fire about 20-25° to the right of his view.
