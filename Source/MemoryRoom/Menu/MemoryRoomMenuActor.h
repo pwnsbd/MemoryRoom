@@ -231,14 +231,6 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Menu", meta = (ClampMin = "0.05", UIMin = "0.05", UIMax = "3.0"))
 	float BoardScale = 0.9f;
 
-	// Off by default: the settings puck on the left wrist opens the board. Turn on to also
-	// bind a controller button. Binding both is what used to make the board flicker.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Menu")
-	bool bBindToggleInput = false;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Menu")
-	FName ToggleMenuInputActionName = TEXT("IA_ToggleMemoryRoomMenu");
-
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Menu")
 	TObjectPtr<UHapticFeedbackEffect_Base> PressHapticEffect;
 
@@ -330,7 +322,6 @@ private:
 	void ApplyBoardScale();
 	// Shows only the active tab's rows (and enables only their collision).
 	void ApplyActiveTab();
-	void BindInput();
 	void ResolveManager();
 	bool AttachToLeftController();
 	USceneComponent* FindWristComponent() const;
@@ -460,8 +451,6 @@ private:
 	// 0 hidden, 1 fully open; eased toward bMenuOpen every tick.
 	float OpenProgress = 0.0f;
 	bool bMenuOpen = false;
-	// Wall-clock time of the last ToggleMenu request, used to fold a held button into one toggle.
-	double LastToggleRequestSeconds = -1.0;
 	// Wall-clock time of the last space chip press; folds a held trigger into one request.
 	double LastSpaceRequestSeconds = -1.0;
 	bool bStyled = false;

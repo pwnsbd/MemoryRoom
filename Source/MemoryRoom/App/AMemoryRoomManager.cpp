@@ -3,6 +3,8 @@
 
 #include "App/AMemoryRoomManager.h"
 #include "MemoryRoom.h"
+#include "App/MemoryRoomInputBridge.h"
+#include "Input/MemoryRoomInputComponent.h"
 #include "Layout/MemoryRoomSpiralLayout.h"
 #include "Spaces/MemoryRoomMeadowAnchor.h"
 #include "Spaces/MemoryRoomAlbumBookActor.h"
@@ -71,6 +73,7 @@ struct FMemoryRoomManagerOvernightFlow
 
 	static void PushFeedbackTable(AMemoryRoomManager& M, const UMemoryRoomThemeAsset* Theme);
 	static void CreateHandInput(AMemoryRoomManager& M, bool bAllowRetry);
+	static void CreateControllerInput(AMemoryRoomManager& M, bool bAllowRetry);
 	static FMemoryRoomManagerOvernightFlow& Get(AMemoryRoomManager& M);
 	static void OnBeginPlay(AMemoryRoomManager& M);
 	static bool BeginReload(AMemoryRoomManager& M, EMemoryRoomLoadReason Reason);
@@ -122,8 +125,6 @@ AMemoryRoomManager::AMemoryRoomManager()
 	ScrollAcceleration = 4.0f;
 	ScrollFriction = 3.0f;
 	MaximumScrollSpeed = 12.0f;
-	bAutoBindThumbstickScrollInput = true;
-	ScrollInputAxisName = TEXT("MemoryRoomScroll");
 	bEnableHelixLayout = true;
 	bCenterHelixOnUser = true;
 	HelixRadius = 500.0f;
@@ -674,11 +675,6 @@ void AMemoryRoomManager::BeginPlay()
 	InitialScrollOffset = ScrollOffset;
 	TargetScrollOffset = ScrollOffset;
 	LastAppliedScrollOffset = ScrollOffset;
-	BindScrollInput();
-	if (bAllowFreeLocomotion)
-	{
-		BindLocomotionInput();
-	}
 	if (bAutoSpawnMemoryRoomMenu && GetWorld())
 	{
 		bool bHasMenu = false;
@@ -786,6 +782,7 @@ void AMemoryRoomManager::BeginPlay()
 	// Load flow: binds the phase listener; after a map travel, covers the build below in the dark.
 	FMemoryRoomManagerOvernightFlow::OnBeginPlay(*this);
 	FMemoryRoomManagerOvernightFlow::CreateHandInput(*this, /*bAllowRetry*/ true);
+	FMemoryRoomManagerOvernightFlow::CreateControllerInput(*this, /*bAllowRetry*/ true);
 	if (bBuildGalleryOnBeginPlay && bHasPhotoSourceChoice)
 	{
 #if PLATFORM_ANDROID
@@ -3427,26 +3424,6 @@ bool AMemoryRoomManager::LoadFirstDiscoveredPhoto()
 	return bLoaded;
 }
 
-void AMemoryRoomManager::BindScrollInput()
-{
-	if (!bAutoBindThumbstickScrollInput || ScrollInputAxisName.IsNone())
-	{
-		return;
-	}
-
-	if (UWorld* World = GetWorld())
-	{
-		if (APlayerController* PlayerController = World->GetFirstPlayerController())
-		{
-			EnableInput(PlayerController);
-			if (InputComponent)
-			{
-				InputComponent->BindAxis(ScrollInputAxisName, this, &AMemoryRoomManager::AddScrollInput);
-			}
-		}
-	}
-}
-
 void AMemoryRoomManager::ToggleFloat()
 {
 	bFloatEnabled = !bFloatEnabled;
@@ -3475,30 +3452,6 @@ void AMemoryRoomManager::ToggleFloat()
 
 	UE_LOG(LogMemoryRoom, Warning, TEXT("%s float %s."), *GetName(), bFloatEnabled ? TEXT("ON") : TEXT("OFF"));
 }
-
-void AMemoryRoomManager::BindLocomotionInput()
-{
-	UWorld* World = GetWorld();
-	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-	if (!PC)
-	{
-		return;
-	}
-	EnableInput(PC);
-	if (!InputComponent)
-	{
-		return;
-	}
-	// Same mechanism as BindScrollInput. Bound delegates DO fire for OpenXR controllers even
-	// though polling the raw key state (GetInputAnalogKeyState/IsInputKeyDown) does not.
-	InputComponent->BindAxis(TEXT("MemoryRoomMoveX"), this, &AMemoryRoomManager::AddMoveXInput);
-	InputComponent->BindAxis(TEXT("MemoryRoomMoveY"), this, &AMemoryRoomManager::AddMoveYInput);
-	InputComponent->BindAction(TEXT("MemoryRoomToggleFloat"), IE_Pressed, this, &AMemoryRoomManager::ToggleFloat);
-	UE_LOG(LogMemoryRoom, Warning, TEXT("%s locomotion input bound."), *GetName());
-}
-
-void AMemoryRoomManager::AddMoveXInput(float Value) { LocoInputX = Value; }
-void AMemoryRoomManager::AddMoveYInput(float Value) { LocoInputY = Value; }
 
 void AMemoryRoomManager::SetLocomotionMoveInput(FVector2D Value)
 {
@@ -5170,6 +5123,56 @@ void FMemoryRoomManagerOvernightFlow::CreateHandInput(AMemoryRoomManager& M, boo
 	UActorComponent* Component = NewObject<UActorComponent>(Pawn, HandClass, TEXT("MemoryRoomHandInput"));
 	Component->RegisterComponent();
 	M.HandInput = Component;
+}
+
+void FMemoryRoomManagerOvernightFlow::CreateControllerInput(AMemoryRoomManager& M, bool bAllowRetry)
+{
+	if (M.ControllerInput && M.InputBridge)
+	{
+		return;
+	}
+	UWorld* World = M.GetWorld();
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	if (!Pawn)
+	{
+		if (bAllowRetry && World)
+		{
+			// The pawn can arrive a frame after the manager: try once more next tick.
+			World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(&M, [&M]()
+			{
+				CreateControllerInput(M, /*bAllowRetry*/ false);
+			}));
+		}
+		else
+		{
+			UE_LOG(LogMemoryRoom, Warning, TEXT("%s: no player pawn; controller input is not created."), *M.GetName());
+		}
+		return;
+	}
+
+	// Input first, then the bridge, so the bridge can tick after it.
+	UMemoryRoomInputComponent* Input = Pawn->FindComponentByClass<UMemoryRoomInputComponent>();
+	if (!Input)
+	{
+		Input = NewObject<UMemoryRoomInputComponent>(Pawn, TEXT("MemoryRoomInput"));
+		Input->RegisterComponent();
+	}
+	M.ControllerInput = Input;
+
+	UMemoryRoomInputBridge* Bridge = Pawn->FindComponentByClass<UMemoryRoomInputBridge>();
+	if (!Bridge)
+	{
+		Bridge = NewObject<UMemoryRoomInputBridge>(Pawn, TEXT("MemoryRoomInputBridge"));
+		// Before registering: registering on a pawn that has begun play runs BeginPlay at once.
+		Bridge->SetInput(Input);
+		Bridge->RegisterComponent();
+	}
+	else
+	{
+		Bridge->SetInput(Input);
+	}
+	M.InputBridge = Bridge;
 }
 
 IMemoryRoomLayout* AMemoryRoomManager::GetInterfaceLayout()
