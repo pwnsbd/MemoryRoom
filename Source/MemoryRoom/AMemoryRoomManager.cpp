@@ -4585,8 +4585,282 @@ FTransform AMemoryRoomManager::BuildPhotoTransform(int32 PhotoIndex) const
 
 void AMemoryRoomManager::BeginCoveredReload(EMemoryRoomLoadReason Reason)
 {
-	// T9 fills this. Until then: the old direct reload.
-	ReloadPhotoLibrary();
+	// mr.LoadFlow.Enabled 0 (or no flow in this world): the old direct reload.
+	if (!FMemoryRoomManagerOvernightFlow::BeginReload(*this, Reason))
+	{
+		ReloadPhotoLibrary();
+	}
+}
+
+// ---- Overnight load-flow hooks (T9): FMemoryRoomManagerOvernightFlow bodies ----
+
+template <typename TEnum>
+static FString MRManagerFlow_EnumName(TEnum Value)
+{
+	return StaticEnum<TEnum>()->GetNameStringByValue(static_cast<int64>(Value));
+}
+
+static float MRManagerFlow_RevealSeconds(const UObject* WorldContext)
+{
+	const UMemoryRoomLoadFlowSubsystem* Flow = UMemoryRoomLoadFlowSubsystem::Get(WorldContext);
+	return Flow ? Flow->Config.RevealSeconds : 0.45f;
+}
+
+FMemoryRoomManagerOvernightFlow& FMemoryRoomManagerOvernightFlow::Get(AMemoryRoomManager& M)
+{
+	if (!M.OvernightFlow.IsValid())
+	{
+		M.OvernightFlow = MakePimpl<FMemoryRoomManagerOvernightFlow>();
+	}
+	return *M.OvernightFlow;
+}
+
+void FMemoryRoomManagerOvernightFlow::OnBeginPlay(AMemoryRoomManager& M)
+{
+	UMemoryRoomLoadFlowSubsystem* Flow = UMemoryRoomLoadFlowSubsystem::Get(&M);
+	if (!Flow)
+	{
+		ReleaseArrival(M);
+		return;
+	}
+	AMemoryRoomManager* Manager = &M;
+	// Weak: the header has no EndPlay to unbind in, so a dead manager is simply skipped.
+	Flow->OnPhaseChanged.AddWeakLambda(Manager, [Manager](EMemoryRoomLoadPhase Phase, EMemoryRoomLoadReason Reason)
+	{
+		HandlePhase(*Manager, Phase, Reason);
+	});
+
+	// Only an arrival from another map (already dark) covers the startup build; a direct launch
+	// opens exactly as before.
+	const UMemoryRoomSpaceSubsystem* Spaces = UMemoryRoomSpaceSubsystem::Get(&M);
+	const bool bArrivedDark = Spaces && Spaces->IsHoldingDark();
+	bool bCovered = false;
+	if (bArrivedDark && M.bBuildGalleryOnBeginPlay && M.bHasPhotoSourceChoice)
+	{
+		// Zero cover: the swap runs inside BeginReload, so the build that follows in BeginPlay is
+		// the load the flow counts (its counters were reset by the swap).
+		const float SavedCover = Flow->Config.CoverSeconds;
+		Flow->Config.CoverSeconds = 0.0f;
+		bCovered = Flow->BeginReload(EMemoryRoomLoadReason::Startup, EMemoryRoomLoadMode::DarkCover, [] {});
+		Flow->Config.CoverSeconds = SavedCover;
+		UE_LOG(LogMemoryRoomFlow, Log, TEXT("[LoadFlow] manager reload reason=Startup mode=%s photos=%d routed=%d"),
+			*MRManagerFlow_EnumName(Flow->GetMode()), M.NumberOfPhotos, bCovered ? 1 : 0);
+	}
+	if (!bCovered)
+	{
+		// Nothing will reveal this world: never leave an arrival dark.
+		ReleaseArrival(M);
+	}
+}
+
+bool FMemoryRoomManagerOvernightFlow::BeginReload(AMemoryRoomManager& M, EMemoryRoomLoadReason Reason)
+{
+	UMemoryRoomLoadFlowSubsystem* Flow = UMemoryRoomLoadFlowSubsystem::Get(&M);
+	if (!Flow)
+	{
+		return false;
+	}
+	const EMemoryRoomLoadMode Mode = M.NumberOfPhotos <= 0 ? EMemoryRoomLoadMode::DarkCover : EMemoryRoomLoadMode::PrintReveal;
+	TWeakObjectPtr<AMemoryRoomManager> WeakManager(&M);
+	const bool bRouted = Flow->BeginReload(Reason, Mode, [WeakManager]()
+	{
+		if (AMemoryRoomManager* Manager = WeakManager.Get())
+		{
+			RunSwap(*Manager);
+		}
+	});
+	UE_LOG(LogMemoryRoomFlow, Log, TEXT("[LoadFlow] manager reload reason=%s mode=%s photos=%d routed=%d"),
+		*MRManagerFlow_EnumName(Reason), *MRManagerFlow_EnumName(bRouted ? Flow->GetMode() : Mode), M.NumberOfPhotos, bRouted ? 1 : 0);
+	return bRouted;
+}
+
+void FMemoryRoomManagerOvernightFlow::RunSwap(AMemoryRoomManager& M)
+{
+	FMemoryRoomManagerOvernightFlow& S = Get(M);
+	S.bInSwap = true;
+	M.ReloadPhotoLibrary();
+	S.bInSwap = false;
+	if (M.UseVirtualizedGallery())
+	{
+		// The new pool was laid out in this same frame: the exchange is complete.
+		DestroyRetired(M, MAX_int32);
+	}
+	if (M.NumberOfPhotos <= 0 && !M.bIsLoadingGallery)
+	{
+		// Nothing to load (empty folder, no source): finish at once instead of waiting out the timeout.
+		OnLoadFinished(M);
+	}
+}
+
+void FMemoryRoomManagerOvernightFlow::HandlePhase(AMemoryRoomManager& M, EMemoryRoomLoadPhase Phase, EMemoryRoomLoadReason Reason)
+{
+	UMemoryRoomLoadFlowSubsystem* Flow = UMemoryRoomLoadFlowSubsystem::Get(&M);
+	UMemoryRoomSpaceSubsystem* Spaces = UMemoryRoomSpaceSubsystem::Get(&M);
+	FMemoryRoomManagerOvernightFlow& S = Get(M);
+	static const FName MRManagerFlow_DarkOwner(TEXT("LoadFlow"));
+
+	if (Phase == EMemoryRoomLoadPhase::Covering && Flow)
+	{
+		if (Flow->GetMode() == EMemoryRoomLoadMode::PrintReveal)
+		{
+			for (const TObjectPtr<AMemoryPhotoActor>& PhotoPtr : M.SpawnedPhotos)
+			{
+				AMemoryPhotoActor* Photo = PhotoPtr.Get();
+				if (Photo && !Photo->IsHidden() && !Photo->IsPlacedInWorld())
+				{
+					Photo->SetPrintFace(EMemoryRoomPrintFace::Back, true);
+				}
+			}
+		}
+		else if (Spaces && !S.bHoldingDark)
+		{
+			S.bHoldingDark = true;
+			const float OutSeconds = Reason == EMemoryRoomLoadReason::Startup ? 0.0f : Flow->Config.CoverSeconds;
+			Spaces->HoldDark(MRManagerFlow_DarkOwner, OutSeconds, nullptr);
+		}
+		return;
+	}
+
+	if (Phase == EMemoryRoomLoadPhase::Revealing || Phase == EMemoryRoomLoadPhase::Idle)
+	{
+		const float RevealSeconds = MRManagerFlow_RevealSeconds(&M);
+		if (S.bHoldingDark && Spaces)
+		{
+			Spaces->ReleaseDark(MRManagerFlow_DarkOwner, RevealSeconds);
+		}
+		S.bHoldingDark = false;
+		ReleaseArrival(M);
+		if (Phase == EMemoryRoomLoadPhase::Revealing)
+		{
+			// A print that kept its picture through the reload must not stay face-down.
+			for (const TObjectPtr<AMemoryPhotoActor>& PhotoPtr : M.SpawnedPhotos)
+			{
+				AMemoryPhotoActor* Photo = PhotoPtr.Get();
+				if (Photo && Photo->HasLoadedTexture() && Photo->IsFaceDown())
+				{
+					Photo->SetPrintFace(EMemoryRoomPrintFace::Front, true);
+				}
+			}
+		}
+		else if (!M.bIsLoadingGallery)
+		{
+			DestroyRetired(M, MAX_int32);
+		}
+	}
+}
+
+bool FMemoryRoomManagerOvernightFlow::SpawnFaceDown(AMemoryRoomManager& M, AMemoryPhotoActor* Photo)
+{
+	const UMemoryRoomLoadFlowSubsystem* Flow = UMemoryRoomLoadFlowSubsystem::Get(&M);
+	if (!Photo || !Flow || !Flow->ShouldSpawnFaceDown())
+	{
+		return false;
+	}
+	// Visible at once, showing its back; it flips itself when its texture lands.
+	Photo->SetPrintFace(EMemoryRoomPrintFace::Back, false);
+	return true;
+}
+
+void FMemoryRoomManagerOvernightFlow::RetireForSwap(AMemoryRoomManager& M)
+{
+	FMemoryRoomManagerOvernightFlow& S = Get(M);
+	const UMemoryRoomLoadFlowSubsystem* Flow = UMemoryRoomLoadFlowSubsystem::Get(&M);
+	if (!S.bInSwap || !Flow || Flow->GetMode() != EMemoryRoomLoadMode::PrintReveal)
+	{
+		// Any other clear: old retirees go with everything else, as before.
+		DestroyRetired(M, MAX_int32);
+		return;
+	}
+	DestroyRetired(M, MAX_int32);
+	for (const TObjectPtr<AMemoryPhotoActor>& PhotoPtr : M.SpawnedPhotos)
+	{
+		if (AMemoryPhotoActor* Photo = PhotoPtr.Get())
+		{
+			Photo->SetActorEnableCollision(false);
+			S.Retired.Add(Photo);
+		}
+	}
+	M.SpawnedPhotos.Reset();
+}
+
+void FMemoryRoomManagerOvernightFlow::DestroyRetired(AMemoryRoomManager& M, int32 UpToCount)
+{
+	if (!M.OvernightFlow.IsValid())
+	{
+		return;
+	}
+	FMemoryRoomManagerOvernightFlow& S = *M.OvernightFlow;
+	while (S.RetiredCursor < S.Retired.Num() && S.RetiredCursor < UpToCount)
+	{
+		if (AMemoryPhotoActor* Photo = S.Retired[S.RetiredCursor].Get())
+		{
+			Photo->Destroy();
+		}
+		++S.RetiredCursor;
+	}
+	if (S.RetiredCursor >= S.Retired.Num())
+	{
+		S.Retired.Reset();
+		S.RetiredCursor = 0;
+	}
+}
+
+void FMemoryRoomManagerOvernightFlow::OnBatchLoaded(AMemoryRoomManager& M)
+{
+	// One old back leaves for each new print that took a slot.
+	DestroyRetired(M, M.SpawnedPhotos.Num());
+	if (UMemoryRoomLoadFlowSubsystem* Flow = UMemoryRoomLoadFlowSubsystem::Get(&M))
+	{
+		Flow->NotifyPhotoReady(M.LoadedPhotoCount, M.TotalPhotosToLoad);
+	}
+}
+
+void FMemoryRoomManagerOvernightFlow::OnLoadFinished(AMemoryRoomManager& M)
+{
+	DestroyRetired(M, MAX_int32);
+	if (UMemoryRoomLoadFlowSubsystem* Flow = UMemoryRoomLoadFlowSubsystem::Get(&M))
+	{
+		Flow->NotifyLoadFinished(M.TotalPhotosToLoad);
+	}
+}
+
+void FMemoryRoomManagerOvernightFlow::OnWindowLaidOut(AMemoryRoomManager& M, int32 TexturedCount, int32 VisibleCount)
+{
+	if (TexturedCount > 0)
+	{
+		// Safety net: the first photo on show lifts an arrival hold.
+		ReleaseArrival(M);
+	}
+	UMemoryRoomLoadFlowSubsystem* Flow = UMemoryRoomLoadFlowSubsystem::Get(&M);
+	if (!Flow || M.bIsLoadingGallery)
+	{
+		return;
+	}
+	const EMemoryRoomLoadPhase Phase = Flow->GetPhase();
+	if (Phase != EMemoryRoomLoadPhase::Clearing && Phase != EMemoryRoomLoadPhase::Loading)
+	{
+		return;
+	}
+	// The virtualized gallery's "load" is the visible window getting its textures.
+	Flow->NotifyPhotoReady(TexturedCount, VisibleCount);
+	if (TexturedCount >= VisibleCount)
+	{
+		Flow->NotifyLoadFinished(VisibleCount);
+	}
+}
+
+void FMemoryRoomManagerOvernightFlow::ReleaseArrival(AMemoryRoomManager& M)
+{
+	FMemoryRoomManagerOvernightFlow& S = Get(M);
+	if (S.bArrivalReleased)
+	{
+		return;
+	}
+	S.bArrivalReleased = true;
+	if (UMemoryRoomSpaceSubsystem* Spaces = UMemoryRoomSpaceSubsystem::Get(&M))
+	{
+		Spaces->ReleaseDark(UMemoryRoomTravelSubsystem::ArrivalDarkOwner(), MRManagerFlow_RevealSeconds(&M));
+	}
 }
 
 IMemoryRoomLayout* AMemoryRoomManager::GetInterfaceLayout()
