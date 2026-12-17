@@ -43,8 +43,13 @@ namespace
 	const FName MRW3_FireLightTag(TEXT("FireLight"));
 	const TCHAR* const MRW3_FireLoopPath = TEXT("/Game/Audio/Overnight/AMB/AMB_Album_FireLoop.AMB_Album_FireLoop");
 	const TCHAR* const MRW3_RoomTonePath = TEXT("/Game/Audio/Overnight/AMB/AMB_Album_RoomTone.AMB_Album_RoomTone");
-	const TCHAR* const MRW3_FirePopFormat = TEXT("/Game/Audio/Overnight/SFX_Fire/SFX_Fire_Pop_0%d.SFX_Fire_Pop_0%d");
-	constexpr int32 MRW3_FirePopCount = 5;
+	const TCHAR* const MRW3_FirePopPaths[] = {
+		TEXT("/Game/Audio/Overnight/SFX_Fire/SFX_Fire_Pop_01.SFX_Fire_Pop_01"),
+		TEXT("/Game/Audio/Overnight/SFX_Fire/SFX_Fire_Pop_02.SFX_Fire_Pop_02"),
+		TEXT("/Game/Audio/Overnight/SFX_Fire/SFX_Fire_Pop_03.SFX_Fire_Pop_03"),
+		TEXT("/Game/Audio/Overnight/SFX_Fire/SFX_Fire_Pop_04.SFX_Fire_Pop_04"),
+		TEXT("/Game/Audio/Overnight/SFX_Fire/SFX_Fire_Pop_05.SFX_Fire_Pop_05"),
+	};
 	constexpr float MRW3_FireLoopVolume = 1.0f;
 	constexpr float MRW3_RoomToneVolume = 0.5f;
 	constexpr float MRW3_FireInnerRadiusCm = 150.0f;
@@ -244,10 +249,9 @@ void AMemoryRoomAlbumRoomAnchor::StartAmbience()
 		{
 			FireLoop = MakeAmbienceComponent(Loop, MRW3_FireLoopVolume, true);
 		}
-		for (int32 Number = 1; Number <= MRW3_FirePopCount; ++Number)
+		for (const TCHAR* const PopPath : MRW3_FirePopPaths)
 		{
-			const FString Path = FString::Printf(MRW3_FirePopFormat, Number, Number);
-			if (USoundBase* Pop = MRW3_LoadSound(*Path))
+			if (USoundBase* Pop = MRW3_LoadSound(PopPath))
 			{
 				FirePops.Add(Pop);
 			}
