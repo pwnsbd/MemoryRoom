@@ -79,6 +79,13 @@ private:
 		double GrabTime = 0.0;
 		FMRReleaseResult LastRelease;
 		bool bHasLastRelease = false;
+		// Page swipe (mr.Hands.PageSwipe): last hand position and the current fast-sideways run.
+		FVector SwipeLastPos = FVector::ZeroVector;
+		double SwipeLastTime = 0.0;
+		double SwipeStart = 0.0;
+		double SwipeLockUntil = 0.0;
+		int32 SwipeSign = 0;
+		bool bSwipeHasLast = false;
 	};
 
 	FHandSlot Hands[2];
@@ -91,6 +98,10 @@ private:
 
 	// Reused by the near-take query (only on a press frame).
 	TArray<FOverlapResult> NearOverlaps;
+
+	// Album Room: an open hand moving fast sideways near the book turns a page (mr.Hands.PageSwipe).
+	void TickPageSwipe(FHandSlot& Slot, double Now, bool bTracked);
+	TWeakObjectPtr<class AMemoryRoomAlbumBookActor> SwipeBook;
 
 	UMemoryRoomSelectionComponent* ResolveSelection();
 	AMemoryRoomManager* ResolveManager();
