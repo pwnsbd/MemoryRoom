@@ -1,4 +1,4 @@
-# One system: architecture (with module map, 2026-12-17)
+# One system: architecture (approved by Pawan, 2026-12-17)
 
 > "Controller is just a controller that controls everything. Viewer is just a viewer that just views everything."
 

@@ -100,3 +100,19 @@ All five merge together on `test/viewing-all` (one line conflict, resolved) and 
 Queued after the viewing PRs get a headset verdict:
 - Cabin assets: replace the low-quality props with real high-quality assets (Fab/Megascans or similar).
 - Cabin layout: armchair on the left side of the big window, angled to look outside, fire about 20-25° to the right of his view.
+## One system (branch `feature/one-system`, 2026-12-17)
+
+After the headset test of PRs #16-#20, Pawan asked for a fresh start: one input, one interaction layer and one viewer for every space, with code split by what it does. Design (approved by Pawan, 2026-12-17): docs/design/one-system/ARCHITECTURE.md; inventory: docs/design/one-system/INVENTORY.md. Each step below is its own branch and PR into `feature/one-system`. Move steps merge on green checks; behaviour steps wait for Pawan's headset verdict.
+
+| Step | What | Kind | Owner | Status |
+|---|---|---|---|---|
+| S1 | Hands visible (fix from the live probe) | behaviour | Conductor + Pawan | waiting for the probe |
+| S2 | Module skeleton: folders, READMEs, file moves, include-direction check (contract: docs/contracts/one-system-skeleton.md) | move | builder | in progress |
+| S3 | Input module | behaviour | | |
+| S4 | Interaction module + interface + handler registry | behaviour | | |
+| S5 | Prints split out of the photo actor | move | | |
+| S6 | Viewer + viewing spots | behaviour | | |
+| S7 | Grab (fist/grip, print flat on the palm) | behaviour | | |
+| S8 | Photos out of the manager | move | | |
+| S9 | Gallery and Layout out of the manager | move | | |
+| S10 | Last of the manager; selection component deleted; App wiring | behaviour | | |
