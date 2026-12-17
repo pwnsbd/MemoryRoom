@@ -4679,6 +4679,19 @@ void AMemoryRoomManager::LayoutVirtualizedGallery()
 			LayoutKey = HashCombine(LayoutKey, GetTypeHash(Photo->GetUniqueID()));
 		}
 	}
+	if (!bHasVirtualLayoutKey)
+	{
+		// A forced full pass (new space, clothesline built or removed): every home moved, so a photo
+		// thrown to view (V3) flies to its new home instead of floating at the old viewing spot.
+		for (const TObjectPtr<AMemoryPhotoActor>& PhotoPtr : SpawnedPhotos)
+		{
+			AMemoryPhotoActor* Photo = PhotoPtr.Get();
+			if (Photo && Photo->IsThrownToView())
+			{
+				Photo->SendThrownHome();
+			}
+		}
+	}
 	const bool bLayoutUnchanged = bHasVirtualLayoutKey && LayoutKey == LastVirtualLayoutKey;
 	LastVirtualLayoutKey = LayoutKey;
 	bHasVirtualLayoutKey = true;

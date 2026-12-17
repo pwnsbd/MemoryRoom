@@ -898,6 +898,24 @@ void UMemoryRoomSelectionComponent::ReleaseGrabbedPhoto(EMemoryRoomHand Hand)
 			}
 		}
 
+		// Taken back off the viewing spot (V3): a gentle release sends it home to its vine, line or page.
+		if (Grabbed->WasTakenFromView())
+		{
+			if (ExpandedPhoto.Get() == Grabbed)
+			{
+				ExpandedPhoto.Reset();
+			}
+			GrabbedPhoto.Reset();
+			bSecondaryGrabHandHeld = false;
+			Grabbed->StartReturnHome();
+			OnPhotoReleased.Broadcast(Grabbed, EMemoryRoomReleaseKind::LetGo, Hand);
+			if (bDebugSelectionLog)
+			{
+				UE_LOG(LogMemoryRoom, Log, TEXT("MemoryRoom selection: photo taken from view released home %s"), *GetNameSafe(Grabbed));
+			}
+			return;
+		}
+
 		const FTransform PlaceTransform = BuildGrabTransform(Grabbed, Pointer, Hand);
 		if (AMemoryRoomManager* Manager = ResolveMemoryRoomManager())
 		{
