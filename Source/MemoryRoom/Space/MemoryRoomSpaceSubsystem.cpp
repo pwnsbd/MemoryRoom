@@ -6,6 +6,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Space/MemoryRoomFadeActor.h"
 #include "Space/MemoryRoomSpaceSaveGame.h"
+#include "MemoryRoom.h"
 
 UMemoryRoomSpaceSubsystem* UMemoryRoomSpaceSubsystem::Get(const UObject* WorldContext)
 {
@@ -17,6 +18,12 @@ bool UMemoryRoomSpaceSubsystem::DoesSupportWorldType(const EWorldType::Type Worl
 {
 	// Play worlds only: the editor's own preview worlds have no player to fade.
 	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+}
+
+void UMemoryRoomSpaceSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	// T8 fills this (start dark when arriving from another map)
 }
 
 void UMemoryRoomSpaceSubsystem::Deinitialize()
@@ -37,9 +44,15 @@ TStatId UMemoryRoomSpaceSubsystem::GetStatId() const
 
 FText UMemoryRoomSpaceSubsystem::GetSpaceDisplayName(EMemoryRoomSpace Space)
 {
-	return Space == EMemoryRoomSpace::Hallway
-		? NSLOCTEXT("MemoryRoom", "SpaceHallway", "Hallway")
-		: NSLOCTEXT("MemoryRoom", "SpaceMeadow", "Meadow");
+	switch (Space)
+	{
+	case EMemoryRoomSpace::Hallway:
+		return NSLOCTEXT("MemoryRoom", "SpaceHallway", "Hallway");
+	case EMemoryRoomSpace::AlbumRoom:
+		return NSLOCTEXT("MemoryRoom", "SpaceAlbumRoom", "Album Room");
+	default:
+		return NSLOCTEXT("MemoryRoom", "SpaceMeadow", "Meadow");
+	}
 }
 
 void UMemoryRoomSpaceSubsystem::EnsureLoaded() const
@@ -100,6 +113,11 @@ void UMemoryRoomSpaceSubsystem::SetStillMode(bool bInStillMode)
 void UMemoryRoomSpaceSubsystem::RequestSpace(EMemoryRoomSpace Space)
 {
 	EnsureLoaded();
+	if (!IsSpaceAvailable(Space))
+	{
+		UE_LOG(LogMemoryRoom, Warning, TEXT("Space %d is not available; showing the meadow instead."), static_cast<int32>(Space));
+		Space = EMemoryRoomSpace::Meadow;
+	}
 	if (IsSwitching() || Space == CurrentSpace)
 	{
 		return;
@@ -235,4 +253,54 @@ void UMemoryRoomSpaceSubsystem::Tick(float DeltaTime)
 	}
 
 	ApplyFadeToActor();
+}
+
+// ---- Overnight wave-0 stubs (T8 replaces these) ----
+
+const FMemoryRoomSpaceInfo& UMemoryRoomSpaceSubsystem::GetSpaceInfo(EMemoryRoomSpace Space)
+{
+	// T8 fills this (the table below is the spec's; T8 may keep it)
+	static const FMemoryRoomSpaceInfo SpaceInfoMeadow{ EMemoryRoomSpace::Meadow, NAME_None, false, true, NSLOCTEXT("MemoryRoom", "SpaceMeadow", "Meadow") };
+	static const FMemoryRoomSpaceInfo SpaceInfoHallway{ EMemoryRoomSpace::Hallway, NAME_None, false, false, NSLOCTEXT("MemoryRoom", "SpaceHallway", "Hallway") };
+	static const FMemoryRoomSpaceInfo SpaceInfoAlbumRoom{ EMemoryRoomSpace::AlbumRoom, FName(TEXT("/Game/Maps/AlbumRoom")), true, false, NSLOCTEXT("MemoryRoom", "SpaceAlbumRoom", "Album Room") };
+	switch (Space)
+	{
+	case EMemoryRoomSpace::Hallway:
+		return SpaceInfoHallway;
+	case EMemoryRoomSpace::AlbumRoom:
+		return SpaceInfoAlbumRoom;
+	default:
+		return SpaceInfoMeadow;
+	}
+}
+
+bool UMemoryRoomSpaceSubsystem::IsSpaceAvailable(EMemoryRoomSpace Space) const
+{
+	// T8 fills this. Until then only the spaces that exist today are available.
+	return Space == EMemoryRoomSpace::Meadow || Space == EMemoryRoomSpace::Hallway;
+}
+
+void UMemoryRoomSpaceSubsystem::HoldDark(FName Owner, float OutSeconds, TFunction<void()> OnDark)
+{
+	// T8 fills this. Until then no fade: the callback runs at once, like a direct reload.
+	if (OnDark)
+	{
+		OnDark();
+	}
+}
+
+void UMemoryRoomSpaceSubsystem::ReleaseDark(FName Owner, float InSeconds)
+{
+	// T8 fills this
+}
+
+void UMemoryRoomSpaceSubsystem::ReleaseAllDark(float InSeconds)
+{
+	// T8 fills this
+}
+
+bool UMemoryRoomSpaceSubsystem::IsHoldingDark() const
+{
+	// T8 fills this
+	return false;
 }

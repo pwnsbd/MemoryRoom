@@ -4,6 +4,9 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Templates/PimplPtr.h"
+#include "MemoryRoomSelectionComponent.h" // EMemoryRoomHand
+#include "Shared/MemoryRoomOvernightTypes.h"
 #include "MemoryPhotoActor.generated.h"
 
 class UMaterialInstanceDynamic;
@@ -15,6 +18,9 @@ class UTexture2D;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UTextRenderComponent;
+
+// The print's own motion state (follower, flip, settle, return flight, sway); defined in the .cpp.
+struct FMemoryPhotoPrintMotionState;
 
 UENUM(BlueprintType)
 enum class EMemoryPhotoOrientation : uint8
@@ -206,6 +212,41 @@ public:
 	// the glass slab plus text colours of its metadata panel. Materials assigned in the
 	// Blueprint win; only empty slots take the theme's.
 	void ApplyThemeUI(const FMemoryRoomWristUIStyle& Style, UMaterialInterface* HoverFrame, UMaterialInterface* GlassPanel);
+
+	// --- The print (overnight T7): the photo owns its own look and motion ---
+	// The manager owns where home is (SetHome, every layout pass); the print owns how it gets there.
+
+	// Turn to Front or Back. Animated: a 180 deg yaw about the vertical axis (PrintFlipSeconds to the
+	// front, PrintFlipToBackSeconds to the back), swapping faces edge-on.
+	void SetPrintFace(EMemoryRoomPrintFace Face, bool bAnimate);
+	EMemoryRoomPrintFace GetPrintFace() const { return PrintFace; }
+
+	// True while the back shows. A texture that arrives while face-down makes the print flip itself
+	// face-up and fire the PrintFlip feedback.
+	bool IsFaceDown() const;
+
+	void SetHome(const FMemoryRoomPhotoHome& Home);
+	const FMemoryRoomPhotoHome& GetHome() const { return PrintHome; }
+
+	EMemoryRoomPrintState GetPrintState() const { return PrintState; }
+
+	// Held follow: BeginHeld on grab, SetHeldTarget every tick (critically damped follower with
+	// eye tilt), EndHeld on release. LetGo: LetGoGraceSeconds, then Returning (PrintReturnSeconds).
+	void BeginHeld(EMemoryRoomHand Hand);
+	void SetHeldTarget(const FTransform& GripWorld, float Dt);
+	void EndHeld(EMemoryRoomReleaseKind Kind, FVector VelocityCmS);
+
+	// Fly back to Home.HomeWorld now (no grace), then settle.
+	void StartReturnHome();
+
+	// The soft overshoot settle where the print now is (placed in space, or arrived home).
+	void StartSettle();
+
+	// Clothesline: pivot on the top edge and sway, scaled by SwayScale; never more than HangSwayMaxDegrees.
+	void SetHangPivot(bool bHanging, float SwayScale);
+
+	// Per-space border override (album 0.4 cm all round, hallway 0). Negative => the tunables below.
+	void SetPrintBorderOverrideCm(float TopAndSidesCm, float BottomCm);
 
 protected:
 	virtual void BeginPlay() override;
@@ -431,6 +472,105 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Memory Photo|Pooling")
 	void OnAssignedPhotoIndexChanged(int32 NewPhotoIndex);
 
+	// --- The print (overnight T7). Nothing reads these until T7 lands; values from artist.md table talk. ---
+
+	// Back face and edge of the print. Null until T7 creates them.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Memory Photo|Print")
+	TObjectPtr<UStaticMeshComponent> PrintBackMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Memory Photo|Print")
+	TObjectPtr<UStaticMeshComponent> PrintEdgeMesh;
+
+	// The pencilled date on the back.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Memory Photo|Print")
+	TObjectPtr<UTextRenderComponent> PrintBackDateText;
+
+	// Paper material for the back and the edge (tinted by the colours below). Null => T7's default.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print")
+	TObjectPtr<UMaterialInterface> PrintPaperMaterial = nullptr;
+
+	// Border drawn in the photo material: top and sides, and the wider bottom.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print", meta = (ClampMin = "0.0", UIMax = "10.0"))
+	float PrintBorderCm = 2.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print", meta = (ClampMin = "0.0", UIMax = "15.0"))
+	float PrintBorderBottomCm = 6.0f;
+
+	// #F3EEE4
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print")
+	FLinearColor PrintBorderColor = FLinearColor(FColor(0xF3, 0xEE, 0xE4));
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print", meta = (ClampMin = "0.0", UIMax = "2.0"))
+	float PrintThicknessCm = 0.35f;
+
+	// #D8CFBE
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print")
+	FLinearColor PrintEdgeColor = FLinearColor(FColor(0xD8, 0xCF, 0xBE));
+
+	// #E9E2D3
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print")
+	FLinearColor PrintBackColor = FLinearColor(FColor(0xE9, 0xE2, 0xD3));
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float PrintBackRoughness = 0.75f;
+
+	// Face-up flip (ease-out cubic) and the quicker backs-down flip.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print", meta = (ClampMin = "0.05", UIMax = "2.0"))
+	float PrintFlipSeconds = 0.45f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print", meta = (ClampMin = "0.05", UIMax = "2.0"))
+	float PrintFlipToBackSeconds = 0.30f;
+
+	// A new print spawns visible as a back and grows from this scale over PrintSpawnScaleSeconds.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print", meta = (ClampMin = "0.5", ClampMax = "1.0"))
+	float PrintSpawnScaleFrom = 0.96f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print", meta = (ClampMin = "0.0", UIMax = "1.0"))
+	float PrintSpawnScaleSeconds = 0.15f;
+
+	// Held follow (interaction.md section 2).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.001", UIMax = "0.3"))
+	float FollowPositionHalfLifeSeconds = 0.035f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.001", UIMax = "0.3"))
+	float FollowRotationHalfLifeSeconds = 0.06f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.0", UIMax = "20.0"))
+	float FollowMaxLagCm = 4.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.0", UIMax = "100.0"))
+	float FollowSnapDistanceCm = 25.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float EyeTiltBlend = 0.25f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.0", UIMax = "45.0"))
+	float EyeTiltMaxDegrees = 12.0f;
+
+	// Release: grace before going home, then the return flight.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.0", UIMax = "3.0"))
+	float LetGoGraceSeconds = 0.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.05", UIMax = "3.0"))
+	float PrintReturnSeconds = 0.7f;
+
+	// Settle: overshoot past the target and back, with a small drop and rotation.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.0", UIMax = "1.0"))
+	float SettleSeconds = 0.22f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.0", UIMax = "0.2"))
+	float SettleOvershootFraction = 0.03f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.0", UIMax = "5.0"))
+	float SettleDropCm = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.0", UIMax = "10.0"))
+	float SettleRotationDegrees = 2.0f;
+
+	// Clothesline sway on the top-edge pivot.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Photo|Print Motion", meta = (ClampMin = "0.0", ClampMax = "8.0"))
+	float HangSwayMaxDegrees = 8.0f;
+
 private:
 	void EnsureOriginalTransformStored();
 	FTransform BuildHoverTargetTransform() const;
@@ -513,4 +653,17 @@ private:
 	bool bPendingCollapse;
 	bool bUseMaterialHover;
 	bool bTextureLoadInFlight = false;
+
+	// --- The print (overnight T7) ---
+	friend struct FMemoryPhotoPrintMotionState;
+	FMemoryRoomPhotoHome PrintHome;
+	EMemoryRoomPrintState PrintState = EMemoryRoomPrintState::Home;
+	EMemoryRoomPrintFace PrintFace = EMemoryRoomPrintFace::Front;
+	EMemoryRoomHand PrintHeldHand = EMemoryRoomHand::Right;
+	// Negative => PrintBorderCm / PrintBorderBottomCm.
+	float PrintBorderOverrideCm = -1.0f;
+	float PrintBorderBottomOverrideCm = -1.0f;
+	bool bPrintHanging = false;
+	float PrintSwayScale = 0.0f;
+	TPimplPtr<FMemoryPhotoPrintMotionState> PrintMotion;
 };

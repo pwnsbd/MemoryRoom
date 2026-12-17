@@ -5,6 +5,8 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Engine/EngineTypes.h"
+#include "Templates/PimplPtr.h"
+#include "Shared/MemoryRoomOvernightTypes.h"
 #include "MemoryRoomSelectionComponent.generated.h"
 
 class AMemoryPhotoActor;
@@ -29,6 +31,13 @@ enum class EMemoryRoomHand : uint8
 	Right,
 	Left
 };
+
+// Overnight hands and print release (architecture.md 1.2, 3).
+DECLARE_MULTICAST_DELEGATE_TwoParams(FMemoryRoomPhotoGrabbed, AMemoryPhotoActor*, EMemoryRoomHand);
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FMemoryRoomPhotoReleased, AMemoryPhotoActor*, EMemoryRoomReleaseKind, EMemoryRoomHand);
+
+// Overnight per-hand state (pointer overrides, motion history, hover dwell); defined in the .cpp.
+struct FMemoryRoomSelectionOvernightState;
 
 UCLASS(ClassGroup=(MemoryRoom), meta=(BlueprintSpawnableComponent))
 class MEMORYROOM_API UMemoryRoomSelectionComponent : public UActorComponent
@@ -107,6 +116,30 @@ public:
 	// No effect otherwise (there is nothing to zoom).
 	UFUNCTION(BlueprintCallable, Category = "Memory Room|Zoom")
 	void AddZoomInput(float Amount);
+
+	// --- Overnight: hands and release kinds (T2b) ---
+
+	// While set, this hand's ray and select edges come from Intent instead of its controller
+	// (bare hands). Replaces the trace start and aim, and skips the missing-pointer early-out.
+	void SetPointerOverride(EMemoryRoomHand Hand, const FMemoryRoomHandIntent& Intent);
+	void ClearPointerOverride(EMemoryRoomHand Hand);
+	bool HasPointerOverride(EMemoryRoomHand Hand) const;
+
+	// ReleaseGrabbedPhoto(Hand) means ReleaseGrabbedPhotoAs(Hand, Auto, history velocity).
+	// Auto classifies the release from this component's own motion history.
+	UFUNCTION(BlueprintCallable, Category = "Memory Room|Selection")
+	void ReleaseGrabbedPhotoAs(EMemoryRoomHand Hand, EMemoryRoomReleaseKind Kind, FVector VelocityCmS);
+
+	// The photo this hand holds, or null.
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Memory Room|Selection")
+	AMemoryPhotoActor* GetGrabbedPhoto(EMemoryRoomHand Hand) const;
+
+	FMemoryRoomPhotoGrabbed OnPhotoGrabbed;
+	FMemoryRoomPhotoReleased OnPhotoReleased;
+
+	// Hover sound waits this long on one photo before it plays.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Selection", meta = (ClampMin = "0.0", UIMax = "1.0"))
+	float HoverDwellSeconds = 0.15f;
 
 protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Selection")
@@ -420,4 +453,8 @@ private:
 
 	// Seconds since the spark last landed on a fresh photo; large means "not flaring".
 	float SparkLandFlareElapsed = 1000.0f;
+
+	// Overnight (T2b): created on first use; a friend so its helpers can reach private members.
+	friend struct FMemoryRoomSelectionOvernightState;
+	TPimplPtr<FMemoryRoomSelectionOvernightState> OvernightState;
 };

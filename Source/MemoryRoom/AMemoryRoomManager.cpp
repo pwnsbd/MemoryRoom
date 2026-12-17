@@ -4538,3 +4538,29 @@ FTransform AMemoryRoomManager::BuildPhotoTransform(int32 PhotoIndex) const
 	return FTransform(SpawnRotation, SpawnLocation, FVector(PhotoScale));
 }
 
+// ---- Overnight wave-0 stubs (T7/T9/T2b replace these) ----
+// Inert: every stub does what the app does today.
+
+void AMemoryRoomManager::BeginCoveredReload(EMemoryRoomLoadReason Reason)
+{
+	// T9 fills this. Until then: the old direct reload.
+	ReloadPhotoLibrary();
+}
+
+IMemoryRoomLayout* AMemoryRoomManager::GetInterfaceLayout()
+{
+	// T9/T10 fill this (see the T0b report: which task owns this body)
+	return nullptr;
+}
+
+void AMemoryRoomManager::SetPhotoHome(AMemoryPhotoActor* Photo, int32 PhotoIndex, const FTransform& HomeWorld, int32 AlbumSpread)
+{
+	// T9 fills this
+}
+
+void AMemoryRoomManager::PlayFeedbackOrThemeCue(EMemoryRoomFeedback Event, const FVector& Location, USoundBase* ThemeCue, float VolumeScale) const
+{
+	// T9 fills this. Until then: the old theme cue.
+	PlayThemeCue(ThemeCue, VolumeScale, Location);
+}
+

@@ -1753,3 +1753,58 @@ bool AMemoryPhotoActor::MaterialHasScalarParameter(FName ParameterName) const
 	float Value = 0.0f;
 	return DynamicMaterial->GetScalarParameterValue(ParameterName, Value);
 }
+
+// ---- Overnight wave-0 stubs (T7/T9/T2b replace these) ----
+// Inert: the print keeps today's look and motion until T7 fills these in.
+
+void AMemoryPhotoActor::SetPrintFace(EMemoryRoomPrintFace Face, bool bAnimate)
+{
+	// T7 fills this
+}
+
+bool AMemoryPhotoActor::IsFaceDown() const
+{
+	// T7 fills this
+	return false;
+}
+
+void AMemoryPhotoActor::SetHome(const FMemoryRoomPhotoHome& Home)
+{
+	// T7 fills this. Storing the home changes nothing on screen.
+	PrintHome = Home;
+}
+
+void AMemoryPhotoActor::BeginHeld(EMemoryRoomHand Hand)
+{
+	// T7 fills this
+}
+
+void AMemoryPhotoActor::SetHeldTarget(const FTransform& GripWorld, float Dt)
+{
+	// T7 fills this
+}
+
+void AMemoryPhotoActor::EndHeld(EMemoryRoomReleaseKind Kind, FVector VelocityCmS)
+{
+	// T7 fills this
+}
+
+void AMemoryPhotoActor::StartReturnHome()
+{
+	// T7 fills this
+}
+
+void AMemoryPhotoActor::StartSettle()
+{
+	// T7 fills this
+}
+
+void AMemoryPhotoActor::SetHangPivot(bool bHanging, float SwayScale)
+{
+	// T7 fills this
+}
+
+void AMemoryPhotoActor::SetPrintBorderOverrideCm(float TopAndSidesCm, float BottomCm)
+{
+	// T7 fills this
+}
