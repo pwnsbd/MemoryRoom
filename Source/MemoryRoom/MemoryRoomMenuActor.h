@@ -145,7 +145,8 @@ public:
 	// Called by the pointer.
 	bool IsMenuComponent(const UPrimitiveComponent* Component) const;
 	void SetHoveredComponent(UPrimitiveComponent* Component);
-	bool PressHoveredButton();
+	// Presses the hovered row, tab or folder entry. bPlayHaptic false for a bare-hand press.
+	bool PressHoveredButton(bool bPlayHaptic = true);
 
 	// Kept so the theme code can still call it. The glass menu look is fixed and independent of
 	// the theme, so the style is ignored; this only makes sure the glass is painted.

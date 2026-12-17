@@ -63,8 +63,9 @@ public:
 	bool IsHovered() const { return bHovered; }
 
 	// Advances the time of day. Returns false when no sky dome could be found.
+	// bPlayHaptic false for a bare-hand press (no controller to buzz); the controller path keeps it.
 	UFUNCTION(BlueprintCallable, Category = "Memory Room|Sky Button")
-	bool PressButton();
+	bool PressButton(bool bPlayHaptic = true);
 
 	// Finds a wrist button of the given kind, spawning one if it is missing. ExtraOffset is
 	// added to the puck's attach location before it first attaches (used to space two pucks).
