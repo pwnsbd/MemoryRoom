@@ -66,7 +66,7 @@ namespace
 	{
 		TEXT("Point at a photo\nand squeeze the\ngrip, or pinch,\nto take it."),
 		TEXT("Let go, and it\nfinds its way\nhome."),
-		TEXT("Press Y to open\nthe menu. Bare\nhands: palm up,\nthen pinch."),
+		TEXT("Press Y on the\nleft controller\nto open the menu."),
 	};
 	const TCHAR* MRFirstRun_ClosingText = TEXT("That's all.");
 	constexpr int32 MRFirstRun_StepGrab = 0;
