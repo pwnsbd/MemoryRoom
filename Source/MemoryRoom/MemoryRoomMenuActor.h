@@ -22,7 +22,11 @@ enum class EMemoryRoomMenuAction : uint8
 	JumpToNewest,
 	ReloadPhotos,
 	ChoosePhotoSource,
-	Close
+	Close,
+	// Space row chips (Atmosphere tab). Appended: Blueprints may store the values.
+	SpaceMeadow,
+	SpaceHallway,
+	SpaceAlbumRoom
 };
 
 // One row on the settings board.
@@ -57,6 +61,10 @@ struct FMemoryRoomMenuRow
 	// Painted icon plane on action chips (null on setting rows).
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Icon;
 	MemoryRoomUI::EGlassIcon IconKind = MemoryRoomUI::EGlassIcon::Folder;
+	// Space row only: the first of its three chips carries the row's name ("Space") here.
+	UPROPERTY() TObjectPtr<UTextRenderComponent> RowTitle;
+	// Space row only: this chip switches to a space (Action is SpaceMeadow / SpaceHallway / SpaceAlbumRoom).
+	bool bIsSpaceChip = false;
 
 	// Half-extents of each press tile, so the hover pop can rebuild its scale.
 	float TileHalfY = 0.0f;
@@ -349,6 +357,8 @@ private:
 	UFUNCTION()
 	void HandleReloadStarted();
 	UFUNCTION()
+	void HandleSpaceChanged(EMemoryRoomSpace NewSpace, bool bInstant);
+	UFUNCTION()
 	void HandleReloadCompleted(int32 PhotoCount, bool bSuccess);
 
 	UPROPERTY() TObjectPtr<USceneComponent> SceneRoot;
@@ -380,6 +390,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> FolderTileMaterial;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> FolderTileHotMaterial;
 
+	// Space row chips (8.6 x 4.4 cm).
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SpaceChipMaterial;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SpaceChipHotMaterial;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> TabChipMaterial;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> TabChipHotMaterial;
 
@@ -432,6 +445,8 @@ private:
 	bool bMenuOpen = false;
 	// Wall-clock time of the last ToggleMenu request, used to fold a held button into one toggle.
 	double LastToggleRequestSeconds = -1.0;
+	// Wall-clock time of the last space chip press; folds a held trigger into one request.
+	double LastSpaceRequestSeconds = -1.0;
 	bool bStyled = false;
 	bool bAttachedToController = false;
 	// True while the panel is up because of the wrist roll rather than a puck press, so a

@@ -15,6 +15,7 @@
 #include "Materials/MaterialInterface.h"
 #include "MemoryRoomSkyButtonActor.h"
 #include "MemoryRoomUIGlass.h"
+#include "Space/MemoryRoomSpaceSubsystem.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -60,6 +61,17 @@ constexpr float GlassMenu_ArrowPlusY = 15.5f;
 constexpr float GlassMenu_ArrowHalfY = 2.0f;
 constexpr float GlassMenu_ArrowHalfZ = 2.2f;
 constexpr float GlassMenu_ArrowIconSize = 2.8f;
+// Space row (Atmosphere tab, first row): name at the left, three choice chips at the right.
+// Chips are 8.6 x 4.4 (same height as the arrow chips), 0.6 apart, from Y -9.5 to 17.5.
+constexpr float GlassMenu_SpaceChipHalfY = 4.3f;
+constexpr float GlassMenu_SpaceChipHalfZ = GlassMenu_ArrowHalfZ;
+constexpr float GlassMenu_SpaceChipPitchY = 9.2f;       // 8.6 wide + 0.6 gap
+constexpr float GlassMenu_SpaceChipFirstY = -5.2f;      // centre of the first chip, from the row centre
+constexpr float GlassMenu_SpaceChipTextSize = 1.4f;     // "Album room" has to fit 8.6 cm
+constexpr int32 GlassMenu_SpaceChipCount = 3;
+constexpr int32 GlassMenu_SpaceTab = 2;                 // Atmosphere
+constexpr double GlassMenu_SpacePressGuardSeconds = 0.5; // folds a held trigger into one request
+const FColor GlassMenu_UnavailableLabelColor(120, 112, 104);
 
 // Folder window layout, in cm, in the window's own frame (content on -X, +Y to the viewer's
 // right, +Z up, origin at the window centre).
@@ -135,6 +147,18 @@ FString GlassMenu_MiddleTruncate(const FString& Text, int32 MaxChars)
 	return Text.Left(Head) + FString::Chr(0x2026) + Text.Right(Keep - Head);
 }
 
+// Maps a Space-row action to its space. False for every other action.
+bool GlassMenu_SpaceForAction(EMemoryRoomMenuAction Action, EMemoryRoomSpace& OutSpace)
+{
+	switch (Action)
+	{
+	case EMemoryRoomMenuAction::SpaceMeadow: OutSpace = EMemoryRoomSpace::Meadow; return true;
+	case EMemoryRoomMenuAction::SpaceHallway: OutSpace = EMemoryRoomSpace::Hallway; return true;
+	case EMemoryRoomMenuAction::SpaceAlbumRoom: OutSpace = EMemoryRoomSpace::AlbumRoom; return true;
+	default: return false;
+	}
+}
+
 // "Photo Spacing" -> "Photo spacing".
 FString GlassMenu_SentenceCase(const FString& Text)
 {
@@ -198,9 +222,11 @@ void AMemoryRoomMenuActor::BuildBoard()
 		{ EUS::Float, EUS::ThumbnailQuality } };
 	// Board height is fixed to the tallest tab so it does not jump when switching.
 	int32 TallestTabRows = ActionCount;
-	for (const TArray<EUS>& TabList : TabSettings)
+	for (int32 TabIndex = 0; TabIndex < GlassMenu_TabCount; ++TabIndex)
 	{
-		TallestTabRows = FMath::Max(TallestTabRows, TabList.Num());
+		// The Atmosphere tab also carries the Space row above its settings.
+		const int32 SpaceRowCount = TabIndex == GlassMenu_SpaceTab ? 1 : 0;
+		TallestTabRows = FMath::Max(TallestTabRows, TabSettings[TabIndex].Num() + SpaceRowCount);
 	}
 
 	// Lay the panel out top-down with the content top at Z = 0, measure what that comes to, then
@@ -364,9 +390,43 @@ void AMemoryRoomMenuActor::BuildBoard()
 	int32 SettingTag = 0;
 	for (int32 TabIndex = 1; TabIndex < GlassMenu_TabCount; ++TabIndex)
 	{
+		// Atmosphere: the Space row is row 0, the settings follow it.
+		int32 FirstSettingRow = 0;
+		if (TabIndex == GlassMenu_SpaceTab)
+		{
+			FirstSettingRow = 1;
+			const float SpaceRowZ = RowZ(0);
+			const EMemoryRoomMenuAction SpaceActions[GlassMenu_SpaceChipCount] = {
+				EMemoryRoomMenuAction::SpaceMeadow, EMemoryRoomMenuAction::SpaceHallway, EMemoryRoomMenuAction::SpaceAlbumRoom };
+			for (int32 c = 0; c < GlassMenu_SpaceChipCount; ++c)
+			{
+				const float ChipY = GlassMenu_SpaceChipFirstY + c * GlassMenu_SpaceChipPitchY;
+				const FString Tag = FString::Printf(TEXT("Space%d"), c);
+
+				FMemoryRoomMenuRow Row;
+				Row.Tab = TabIndex;
+				Row.bIsSetting = false;
+				Row.bIsSpaceChip = true;
+				Row.Action = SpaceActions[c];
+				Row.TileHalfY = GlassMenu_SpaceChipHalfY;
+				Row.TileHalfZ = GlassMenu_SpaceChipHalfZ;
+				if (c == 0)
+				{
+					// The first chip also owns the row's background and its name.
+					Row.RowPanel = MakeFace(Tag + TEXT("RowP"), SceneRoot, FVector(WidgetDepthX, 0.0f, SpaceRowZ), GlassMenu_ChipW, GlassMenu_ChipH, 1);
+					Row.RowTitle = MakeText(Tag + TEXT("Title"), GlassMenu_SettingLabelY, SpaceRowZ, LabelSize, 0.0f);
+					Row.RowTitle->SetHorizontalAlignment(EHTA_Left);
+					Row.RowTitle->SetText(FText::FromString(TEXT("Space")));
+				}
+				Row.MinusBox = MakeBox(Tag + TEXT("Press"), ChipY, SpaceRowZ, GlassMenu_SpaceChipHalfY, GlassMenu_SpaceChipHalfZ);
+				Row.MinusPanel = MakePanel(Tag + TEXT("P"), ChipY, SpaceRowZ, GlassMenu_SpaceChipHalfY, GlassMenu_SpaceChipHalfZ);
+				Row.Label = MakeText(Tag + TEXT("Label"), ChipY, SpaceRowZ, GlassMenu_SpaceChipTextSize, 0.0f);
+				Rows.Add(Row);
+			}
+		}
 		for (int32 i = 0; i < TabSettings[TabIndex].Num(); ++i, ++SettingTag)
 		{
-			const float RowCenterZ = RowZ(i);
+			const float RowCenterZ = RowZ(i + FirstSettingRow);
 			const FString Tag = FString::Printf(TEXT("Set%d"), SettingTag);
 
 			FMemoryRoomMenuRow Row;
@@ -514,6 +574,7 @@ void AMemoryRoomMenuActor::ApplyActiveTab()
 		SetShown(Row.Icon, bOn);
 		SetShown(Row.Label, bOn);
 		SetShown(Row.ValueText, bOn);
+		SetShown(Row.RowTitle, bOn);
 	}
 	const UPrimitiveComponent* Hovered = HoveredComponent.Get();
 	if (Hovered)
@@ -562,6 +623,10 @@ void AMemoryRoomMenuActor::BeginPlay()
 		MemoryRoomManager->OnUserSettingsChanged.AddDynamic(this, &AMemoryRoomMenuActor::HandleSettingsChanged);
 		MemoryRoomManager->OnPhotoLibraryReloadStarted.AddDynamic(this, &AMemoryRoomMenuActor::HandleReloadStarted);
 		MemoryRoomManager->OnPhotoLibraryReloadCompleted.AddDynamic(this, &AMemoryRoomMenuActor::HandleReloadCompleted);
+	}
+	if (UMemoryRoomSpaceSubsystem* Spaces = UMemoryRoomSpaceSubsystem::Get(this))
+	{
+		Spaces->OnSpaceChanged.AddDynamic(this, &AMemoryRoomMenuActor::HandleSpaceChanged);
 	}
 	// Manager actors may spawn this board before restoring SaveGame settings. Check on the
 	// next tick so a returning user with a saved source does not see onboarding again.
@@ -1210,6 +1275,26 @@ void AMemoryRoomMenuActor::PressRow(FMemoryRoomMenuRow& Row, bool bIsPlus)
 	case EMemoryRoomMenuAction::Close:
 		CloseMenu();
 		break;
+	case EMemoryRoomMenuAction::SpaceMeadow:
+	case EMemoryRoomMenuAction::SpaceHallway:
+	case EMemoryRoomMenuAction::SpaceAlbumRoom:
+	{
+		EMemoryRoomSpace Space = EMemoryRoomSpace::Meadow;
+		UMemoryRoomSpaceSubsystem* Spaces = UMemoryRoomSpaceSubsystem::Get(this);
+		if (Spaces && GlassMenu_SpaceForAction(Row.Action, Space) && Spaces->IsSpaceAvailable(Space))
+		{
+			// A held trigger must not fire twice: a press that follows another within the guard
+			// window is the same press. Choosing the space already showing is a no-op too.
+			const double Now = FPlatformTime::Seconds();
+			const bool bSamePress = Now - LastSpaceRequestSeconds < GlassMenu_SpacePressGuardSeconds;
+			if (!bSamePress && Spaces->GetCurrentSpace() != Space)
+			{
+				LastSpaceRequestSeconds = Now;
+				Spaces->RequestSpace(Space);
+			}
+		}
+		break;
+	}
 	}
 	RefreshText();
 }
@@ -1536,6 +1621,14 @@ void AMemoryRoomMenuActor::RefreshText()
 			case EMemoryRoomMenuAction::ReloadPhotos: Text = TEXT("Reload photos"); break;
 			case EMemoryRoomMenuAction::ChoosePhotoSource: Text = TEXT("Choose folder"); break;
 			case EMemoryRoomMenuAction::Close: Text = TEXT("Close"); break;
+			default: break;
+			}
+			EMemoryRoomSpace ChipSpace = EMemoryRoomSpace::Meadow;
+			if (GlassMenu_SpaceForAction(Row.Action, ChipSpace))
+			{
+				// Space chips are named by the space table, in sentence case like the other rows.
+				Row.Label->SetText(FText::FromString(GlassMenu_SentenceCase(UMemoryRoomSpaceSubsystem::GetSpaceInfo(ChipSpace).DisplayName.ToString())));
+				continue;
 			}
 			Row.Label->SetText(FText::FromString(Text));
 		}
@@ -1628,6 +1721,8 @@ void AMemoryRoomMenuActor::RebuildStyleMaterials()
 	BoardGlassMaterial = Make(Panel(BoardPanelWidthCm, BoardPanelHeightCm));
 	SquareChipMaterial = Make(Chip(GlassMenu_ArrowHalfY * 2.0f, GlassMenu_ArrowHalfZ * 2.0f));
 	SquareChipHotMaterial = Make(Hot(GlassMenu_ArrowHalfY * 2.0f, GlassMenu_ArrowHalfZ * 2.0f));
+	SpaceChipMaterial = Make(Chip(GlassMenu_SpaceChipHalfY * 2.0f, GlassMenu_SpaceChipHalfZ * 2.0f));
+	SpaceChipHotMaterial = Make(Hot(GlassMenu_SpaceChipHalfY * 2.0f, GlassMenu_SpaceChipHalfZ * 2.0f));
 	TabChipMaterial = Make(Chip(8.6f, GlassMenu_TabH));
 	TabChipHotMaterial = Make(Hot(8.6f, GlassMenu_TabH));
 	WideChipMaterial = Make(Chip(ActionHalfY * 2.0f, ActionHalfZ * 2.0f));
@@ -1704,6 +1799,22 @@ void AMemoryRoomMenuActor::ApplyHoverVisuals()
 		const bool bMinusHot = Hovered == Row.MinusBox;
 		const bool bPlusHot = Hovered == Row.PlusBox;
 
+		if (Row.bIsSpaceChip)
+		{
+			// Space chip: amber while it is the current space (or under the pointer), dimmed and
+			// never amber when the space is not available.
+			EMemoryRoomSpace ChipSpace = EMemoryRoomSpace::Meadow;
+			GlassMenu_SpaceForAction(Row.Action, ChipSpace);
+			const UMemoryRoomSpaceSubsystem* Spaces = UMemoryRoomSpaceSubsystem::Get(this);
+			const bool bAvailable = Spaces && Spaces->IsSpaceAvailable(ChipSpace);
+			const bool bCurrent = Spaces && Spaces->GetCurrentSpace() == ChipSpace;
+			const bool bLit = bAvailable && (bMinusHot || bCurrent);
+			if (Row.MinusPanel && SpaceChipMaterial && SpaceChipHotMaterial) Row.MinusPanel->SetMaterial(0, bLit ? SpaceChipHotMaterial : SpaceChipMaterial);
+			if (Row.Label) Row.Label->SetTextRenderColor(!bAvailable ? GlassMenu_UnavailableLabelColor : (bLit ? HighlightColor : LabelColor));
+			if (Row.RowTitle) Row.RowTitle->SetTextRenderColor(LabelColor);
+			continue;
+		}
+
 		// Chips swap to the amber glass at once; size and lift ease in over a few frames
 		// (TickHoverAnimation). Setting arrows use the square chip, action rows the wide one.
 		const bool bPrompt = !Row.bIsSetting && Row.Action == EMemoryRoomMenuAction::ChoosePhotoSource && bNeedsFolderChoice;
@@ -1750,6 +1861,11 @@ void AMemoryRoomMenuActor::HandleSettingsChanged()
 	if (MemoryRoomManager && MemoryRoomManager->HasPhotoSourceChoice()) StatusMessage.Reset();
 	if (bFolderBrowserOpen) RefreshFolderBrowser();
 	RefreshText();
+}
+void AMemoryRoomMenuActor::HandleSpaceChanged(EMemoryRoomSpace NewSpace, bool bInstant)
+{
+	// Re-colours the Space chips so the current one is selected the moment the space swaps.
+	ApplyHoverVisuals();
 }
 void AMemoryRoomMenuActor::HandleReloadStarted() { StatusMessage = TEXT("Refreshing photos..."); RefreshText(); }
 void AMemoryRoomMenuActor::HandleReloadCompleted(int32 PhotoCount, bool bSuccess)

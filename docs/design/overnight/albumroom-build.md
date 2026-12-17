@@ -68,3 +68,58 @@ Best current set: `10_a_forward`, `11_b_fire`, `10_c_left`, `10_d_stand`, `10_e_
 | AlbumRoom | SM_MR_* (18) | asset | /Game/AlbumRoom/Meshes (album set, stand, armchair, fireplace, logs, flames, rug, side table, tumbler, whiskey, milk glass/liquid) |
 
 Pack textures changed (max_texture_size 1024, saved): T_WallLog_A1_*, T_WallPlank_A1_*, T_Rock_*, T_SmallProps_A1_* (Diff, Normal, ORM). No pack mesh was rebuilt or resaved.
+
+---
+
+# Pass 2 (art director's notes, 2026-12-17 early morning)
+
+Map saved again (125 actors). Anchors unchanged: `PlayerStart_AlbumSeat`, `AlbumRoomSeat`, `AlbumStandAnchor` (album halves still sit on it, not attached). The photo volume (x 175..325, y ±150, z 50..250) is still empty.
+
+## What changed
+- **Window wall (x 450):** the old sill, lintel and two log mullions are gone. Now: `AR_WindowSill` (low log, top about 24 cm), `AR_WindowHead` (log at z 416), two slim posts `AR_WindowPost_0/1` (14 x 14 cm walnut at y ±160, panes 140 | 320 | 140). The corner logs `AR_Mullion_0/3` stay as the wall ends (scaled to 435 tall). The front bay is raised: ceiling tiles `AR_Ceiling_2*` moved to z 430, `AR_WallLeftUpper` / `AR_WallRightUpper` close the sides, `AR_BayStepLog_0/1` make the step at x 300, and `AR_Beam_2` moved to x 300. The opening is about 600 wide x 390 tall (z 25..416). From the seat it spans roughly -15° to +33° vertically.
+- **The view:** the cone pines are deleted. Now there is `AR_Meadow`, a 42 m plane sloping down 9.4° from the deck edge (x 600, z -40), with `M_AR_Meadow` (unlit procedural meadow with patches, a few flowers and green distance haze). `AR_OutsideGround` was lowered to z -760. Pack meshes from /Game/Stylized_PBR_Nature (1-2k triangles each, no forced LOD needed): 11 `AR_Tree_Pine_*` (SM_Pine_Tree_1), 4 `AR_Tree_Broad_*` (SM_Common_Tree_05), 6 `AR_Rock_*` (SM_R_Rock_01), 8 `AR_Bush_*` (SM_Bush). All are placed in clusters left and right so they frame the centre, with collision and shadows off. They use my own unlit instances (`MI_AR_Sc_*` on `M_AR_SceneryTexMasked` / `M_AR_SceneryTexOpaque`: the pack diffuse texture, fake sun shading and distance haze; Used With Instanced Static Meshes is ON). The pack materials and meshes are untouched. The backdrop `M_AR_Backdrop` is rewritten: sky from warm gold at the horizon to blue at the zenith, a low warm sun disk and glow at az +0.30 / el 0.075 (right of centre, low), cloud streaks, and four ridges (snow-capped far peak, blue-grey ridge, green mid ridge, near meadow hill) that get lighter and bluer with depth.
+- **Small items:**
+  - The 40 filler books are merged into `AR_ShelfBooks` (`/Game/AlbumRoom/Meshes/SM_AR_ShelfBooks`, 6 sections).
+  - `M_AR_Fire` gained a `Seed` parameter. Flame B and C carry `MI_AR_Flame_B` / `MI_AR_Flame_C` (seed 1 and 2) as actor overrides, so the three flames no longer move in sync.
+  - `M_MR_Soot` is darkened to almost black.
+  - The chimney breast `AR_Fire_Breast` now uses `M_AR_DressedStone` (coursed ashlar blocks in the stone colour of the fireplace model).
+- **Fake depth (unbaked):**
+  - `AR_LowFill` is a dim warm point light at (30,0,70).
+  - The sky light is down to 0.2.
+  - Contact shadows: `AR_Blob_*` quads, now enlarged.
+  - Light pools: `AR_Pool_Hearth` (`MI_AR_PoolWarm`) and `AR_Pool_Window` (`MI_AR_PoolCool`) on `M_AR_LightPool`.
+  - `AR_Firebox_Shade`, a dark quad at the back of the firebox.
+
+## Lighting: bake tried once, reverted, map is UNBAKED
+After waiting for another agent's C++ build to finish, free commit was 14.7 GB and the preview platform read None. I saved the map, then ran one Preview-quality bake: the fire, lamp, window and shelf lights as Static duplicates, a static sky light, and an importance volume. It succeeded in 9.5 s (70 meshes, 2.1 MB of lightmaps). It looked worse:
+- the static sky light flattened the room into an even grey-brown;
+- the album pages and parts of the fireplace model went black (the FBX props have no authored lightmap UVs);
+- the warm fire falloff was lost.
+
+I reloaded the saved pre-bake map (`EditorLoadingAndSavingUtils.load_map`; no `AlbumRoom_BuiltData` exists on disk) and stayed unbaked with movable lights. Before trying another bake, the FBX props need lightmap UVs and the sky light needs to be much lower.
+
+## Renders (prefix 2x)
+- Best forward view: `26_a_forward.png` (`24_a_forward.png` is identical in layout).
+- Others: `28_f_wide_back.png`, `26_b_fire.png`, `26_c_left.png`, `28_d_stand.png`.
+- The baked attempt for comparison: `25_*`.
+
+## Known problems after pass 2
+- **The contact-shadow and light-pool quads do not render** in the Android-preview captures. That covers `M_AR_BlobShadow` (now translucent, two-sided) and `M_AR_LightPool` (additive). The geometry is there (a test with other materials on the same quads showed them), and the materials compile without errors. The cause is unknown; check in the headset before relying on them.
+- `AR_Firebox_Shade` also uses the blob material, so the firebox inside still reads cream.
+- Forward interior walls are still evenly lit wood; the room relies on the window for contrast.
+- The shelf is sparse (40 thin books across 3 shelves).
+- The fire light still does not flicker (code).
+
+## Free commit (pass 2)
+| When | Free commit |
+|---|---|
+| Start | 6.2 GB |
+| Dips (other agents' `cl` builds) | 3.2 GB and 5.4 GB; loading paused each time |
+| Before the bake | 14.7 GB |
+| End | 14.5 GB |
+
+## New names for the dictionary
+| Kind | Names |
+|---|---|
+| Actors | `AR_WindowHead`, `AR_WindowPost_0/1`, `AR_WallLeftUpper`, `AR_WallRightUpper`, `AR_BayStepLog_0/1`, `AR_Meadow`, `AR_Tree_Pine_00..10`, `AR_Tree_Broad_00..03`, `AR_Rock_00..05`, `AR_Bush_00..07`, `AR_ShelfBooks`, `AR_LowFill`, `AR_Pool_Hearth`, `AR_Pool_Window`, `AR_Firebox_Shade` |
+| Assets | `M_AR_Meadow`, `M_AR_SceneryTexMasked`, `M_AR_SceneryTexOpaque`, `MI_AR_Sc_*` (Pine_Tree_Leaves, Pine_Trunk, Common_Tree_Leaves, Common_Tree_05, R_Rock_1-5, Bush), `M_AR_DressedStone`, `M_AR_LightPool`, `MI_AR_PoolWarm`, `MI_AR_PoolCool`, `MI_AR_BlobStrong`, `MI_AR_Flame_B`, `MI_AR_Flame_C`, `SM_AR_ShelfBooks` |

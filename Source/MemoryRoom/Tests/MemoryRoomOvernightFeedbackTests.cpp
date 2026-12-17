@@ -65,7 +65,7 @@ namespace
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRFeedbackDebounceTest, "MemoryRoom.Overnight.Feedback.Debounce",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMRFeedbackDebounceTest::RunTest(const FString& Parameters)
 {
@@ -93,7 +93,7 @@ bool FMRFeedbackDebounceTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRFeedbackFallbackTest, "MemoryRoom.Overnight.Feedback.FallbackToTheme",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMRFeedbackFallbackTest::RunTest(const FString& Parameters)
 {
@@ -130,7 +130,7 @@ bool FMRFeedbackFallbackTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRFeedbackHandSourceTest, "MemoryRoom.Overnight.Feedback.HandSourceNoHaptic",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMRFeedbackHandSourceTest::RunTest(const FString& Parameters)
 {
@@ -154,7 +154,7 @@ bool FMRFeedbackHandSourceTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMRFeedbackHapticSpacingTest, "MemoryRoom.Overnight.Feedback.HapticSpacing40ms",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMRFeedbackHapticSpacingTest::RunTest(const FString& Parameters)
 {
