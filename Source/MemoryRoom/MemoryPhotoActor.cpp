@@ -11,7 +11,14 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
+#include "Engine/World.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Feedback/MemoryRoomFeedbackSubsystem.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
+#include "Print/MemoryRoomPrintMotion.h"
+#include "TimerManager.h"
 #include "ImageUtils.h"
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
@@ -427,6 +434,822 @@ bool DecodePhotoImageFromFile(const FString& NormalizedFilePath, int32 MaximumRu
 }
 }
 
+// ---- The print (overnight T7) ----
+// A photo is a physical print: the photo quad sits on a paper sheet (a thin cube, larger than the
+// photo by the border), a back face of paper colour carries a pencilled date, and the print owns
+// its flip, held follow, return flight, settle and hang sway (maths in Print/MemoryRoomPrintMotion).
+
+static TAutoConsoleVariable<int32> CVarMRPhotoPrint_Enabled(
+	TEXT("mr.Print.Enabled"),
+	1,
+	TEXT("1 = photos are physical prints (paper border, thickness, back, flip, held follow, return flight, hang sway).\n")
+	TEXT("0 = the bare photo as before. Read when a photo begins play; the print API falls through to the old behaviour at 0."),
+	ECVF_Default);
+
+namespace
+{
+	// The photo sits this far (world cm) in front of the paper; the back face sits the same
+	// distance behind the sheet, the pencil date twice that.
+	constexpr float MRPhotoPrint_ProudCm = 0.02f;
+	// Pencilled date: world height and colour (#5E5850, soft graphite).
+	constexpr float MRPhotoPrint_DateWorldCm = 1.4f;
+	// Below this bottom border (world cm) the date does not fit and is not drawn.
+	constexpr float MRPhotoPrint_DateMinBorderCm = 2.0f;
+	// Edge grip (interaction.md 2.1): in from the bottom edge, offset toward the thumb.
+	constexpr float MRPhotoPrint_GripInsetCm = 1.5f;
+	constexpr float MRPhotoPrint_GripThumbFraction = 0.30f;
+	// Return: a 500 ms arc then a 120 ms drop into the slot; the arc shrinks if PrintReturnSeconds is shorter.
+	constexpr float MRPhotoPrint_ReturnDropSeconds = 0.12f;
+	constexpr float MRPhotoPrint_ReturnArcMaxSeconds = 0.5f;
+	// At least this long between two self-flips (texture arrivals) anywhere (artist: 120 ms).
+	constexpr double MRPhotoPrint_AutoFlipSpacingSeconds = 0.12;
+	// Opaque paper cannot fade with the photo, so it hides below this viewing-window opacity.
+	constexpr float MRPhotoPrint_PaperMinOpacity = 0.5f;
+	// Hanging prints only wake for a gust within this distance of the camera.
+	constexpr float MRPhotoPrint_SwayWakeDistanceCm = 1500.0f;
+	// Look-ahead for the next gust passing a print.
+	constexpr float MRPhotoPrint_GustSearchSeconds = 20.0f;
+	constexpr float MRPhotoPrint_GustSearchStepSeconds = 0.1f;
+	// Gust gain above this means the print should be moving.
+	constexpr float MRPhotoPrint_GustAwakeGain = 1.002f;
+	// A kicked swing is treated as still moving for this share past ImpulseSettleSeconds.
+	constexpr float MRPhotoPrint_SwingAwakeFactor = 1.25f;
+
+	// World time of the latest self-flip slot handed out (shared by every print).
+	double MRPhotoPrint_LastAutoFlipTime = -1.0;
+
+	bool MRPhotoPrint_IsEnabled()
+	{
+		return CVarMRPhotoPrint_Enabled.GetValueOnGameThread() != 0;
+	}
+}
+
+struct FMemoryPhotoPrintMotionState
+{
+	FMRPrintFollower Follower;
+	FMRPrintFlip Flip;
+	FMRPrintSettle Settle;
+	FMRPrintReturnFlight Flight;
+	FMRPrintHangSway Sway;
+	FMRPrintHangPose HangPose;
+
+	bool bPaperReady = false;
+	bool bHasLayout = false;
+	// A size change that arrived while the back showed; applied at the next edge-on moment.
+	bool bLayoutPending = false;
+
+	// Paper geometry in the actor's local space, as at angle 0 (face up).
+	FVector PhotoBaseLocation = FVector::ZeroVector;
+	FQuat PhotoBaseRotation = FQuat::Identity;
+	FVector WidthAxis = FVector::ForwardVector;
+	FVector UpAxis = FVector::UpVector;
+	FVector NormalAxis = FVector::RightVector;
+	FVector SheetCentre = FVector::ZeroVector;
+	FQuat SheetRotation = FQuat::Identity;
+	FVector BackLocation = FVector::ZeroVector;
+	FQuat BackRotation = FQuat::Identity;
+	FVector TextLocation = FVector::ZeroVector;
+	FQuat TextRotation = FQuat::Identity;
+	FVector TopEdgeCentre = FVector::ZeroVector;
+	float SheetWidth = 0.0f;
+	float SheetHeight = 0.0f;
+	float ThicknessLocal = 0.0f;
+	float ProudLocal = 0.0f;
+	float LocalPerWorldCm = 1.0f;
+	bool bDateFits = false;
+	// Which way along the photo mesh's Y is image-up (+1 / -1), once known.
+	float UpSign = 1.0f;
+	bool bUpResolved = false;
+
+	// Inputs of the last layout, to skip work when nothing moved.
+	float KeyPhotoWidth = -1.0f;
+	float KeyPhotoHeight = -1.0f;
+	float KeyBorder = -1.0f;
+	float KeyBottom = -1.0f;
+	float KeyThickness = -1.0f;
+	float KeyScale = -1.0f;
+
+	float DisplayAngle = 0.0f;
+	float AppliedAngle = -1.0f;
+	bool bBackShowing = false;
+	bool bPaperHiddenByOpacity = false;
+
+	bool bHomeSet = false;
+	float GraceRemaining = 0.0f;
+	double PendingAutoFlipAt = -1.0;
+	FVector HeldScale = FVector::OneVector;
+	// -1 unknown, 0 the photo material has no FlexAmount, 1 it has.
+	int8 FlexParamState = -1;
+
+	bool bSwayInitialized = false;
+	int32 SwaySeed = INDEX_NONE;
+	bool bHangAwake = false;
+	double SwingQuietAt = -1.0;
+	float AlongLineCm = 0.0f;
+	FTimerHandle GustTimer;
+
+	static FMemoryPhotoPrintMotionState* Active(const AMemoryPhotoActor& Actor)
+	{
+		FMemoryPhotoPrintMotionState* State = Actor.PrintMotion.Get();
+		return State && State->bPaperReady && MRPhotoPrint_IsEnabled() ? State : nullptr;
+	}
+
+	static double GetNow(const AMemoryPhotoActor& Actor)
+	{
+		const UWorld* World = Actor.GetWorld();
+		return World ? World->GetTimeSeconds() : 0.0;
+	}
+
+	static bool GetCameraLocation(const AMemoryPhotoActor& Actor, FVector& OutLocation)
+	{
+		const UWorld* World = Actor.GetWorld();
+		const APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+		if (!Controller || !Controller->PlayerCameraManager)
+		{
+			return false;
+		}
+		OutLocation = Controller->PlayerCameraManager->GetCameraLocation();
+		return true;
+	}
+
+	static void PlayFeedback(AMemoryPhotoActor& Actor, EMemoryRoomFeedback Event)
+	{
+		if (UMemoryRoomFeedbackSubsystem* Bus = UMemoryRoomFeedbackSubsystem::Get(&Actor))
+		{
+			FMemoryRoomFeedbackContext Context;
+			Context.Location = Actor.GetActorLocation();
+			Bus->Play(Event, Context);
+		}
+	}
+
+	static void ApplyConfigs(AMemoryPhotoActor& Actor, FMemoryPhotoPrintMotionState& State)
+	{
+		State.Flip.Config.ToFaceSeconds = FMath::Max(Actor.PrintFlipSeconds, 0.05f);
+		State.Flip.Config.ToBackSeconds = FMath::Max(Actor.PrintFlipToBackSeconds, 0.05f);
+
+		FMRPrintSettleConfig& Settle = State.Settle.Config;
+		Settle.Seconds = FMath::Max(Actor.SettleSeconds, 0.0f);
+		Settle.OvershootFraction = FMath::Max(Actor.SettleOvershootFraction, 0.0f);
+		Settle.DropCm = FMath::Max(Actor.SettleDropCm, 0.0f);
+		Settle.RotationDegrees = FMath::Max(Actor.SettleRotationDegrees, 0.0f);
+		Settle.RotationAxisLocal = State.WidthAxis;
+
+		FMRPrintReturnConfig& Return = State.Flight.Config;
+		Return.DropSeconds = MRPhotoPrint_ReturnDropSeconds;
+		Return.ArcSeconds = FMath::Clamp(Actor.PrintReturnSeconds - MRPhotoPrint_ReturnDropSeconds, 0.05f, MRPhotoPrint_ReturnArcMaxSeconds);
+
+		State.Sway.Config.MaxDegrees = FMath::Clamp(Actor.HangSwayMaxDegrees, 0.0f, 8.0f);
+
+		FMRPrintFollowerConfig& Follow = State.Follower.Config;
+		Follow.PositionHalfLifeSeconds = Actor.FollowPositionHalfLifeSeconds;
+		Follow.RotationHalfLifeSeconds = Actor.FollowRotationHalfLifeSeconds;
+		Follow.MaxLagCm = Actor.FollowMaxLagCm;
+		Follow.SnapDistanceCm = Actor.FollowSnapDistanceCm;
+		Follow.EyeTiltBlend = Actor.EyeTiltBlend;
+		Follow.EyeTiltMaxDegrees = Actor.EyeTiltMaxDegrees;
+		Follow.FrontAxisLocal = State.NormalAxis;
+		Follow.UpAxisLocal = State.UpAxis;
+	}
+
+	static bool CreatePaper(AMemoryPhotoActor& Actor)
+	{
+		UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+		UStaticMesh* Plane = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
+		if (!Cube || !Plane || !Actor.SceneRoot)
+		{
+			UE_LOG(LogMemoryRoom, Warning, TEXT("%s: print paper meshes missing; the photo stays bare."), *Actor.GetName());
+			return false;
+		}
+		UMaterialInterface* PaperBase = Actor.PrintPaperMaterial
+			? Actor.PrintPaperMaterial.Get()
+			: LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+
+		auto MakeMesh = [&Actor, PaperBase](const TCHAR* Name, UStaticMesh* Mesh, const FLinearColor& Color) -> UStaticMeshComponent*
+		{
+			UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(&Actor, Name);
+			Component->SetMobility(EComponentMobility::Movable);
+			Component->SetStaticMesh(Mesh);
+			Component->SetupAttachment(Actor.SceneRoot);
+			// Paper never takes part in collision or traces: hit-testing stays on PhotoMesh as today.
+			Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Component->SetGenerateOverlapEvents(false);
+			Component->SetCanEverAffectNavigation(false);
+			Component->SetCastShadow(false);
+			if (PaperBase)
+			{
+				if (UMaterialInstanceDynamic* Paper = UMaterialInstanceDynamic::Create(PaperBase, &Actor))
+				{
+					// BasicShapeMaterial reads Color; a custom paper material may use either other name.
+					Paper->SetVectorParameterValue(TEXT("Color"), Color);
+					Paper->SetVectorParameterValue(TEXT("BaseColor"), Color);
+					Paper->SetVectorParameterValue(TEXT("Tint"), Color);
+					Paper->SetScalarParameterValue(TEXT("Roughness"), Actor.PrintBackRoughness);
+					Component->SetMaterial(0, Paper);
+				}
+			}
+			Component->RegisterComponent();
+			Actor.AddInstanceComponent(Component);
+			return Component;
+		};
+
+		// The sheet: front border, edges and the sheet's own back in one draw.
+		Actor.PrintEdgeMesh = MakeMesh(TEXT("PrintSheet"), Cube, Actor.PrintBorderColor);
+		// The paper back, a hair behind the sheet, in back colour.
+		Actor.PrintBackMesh = MakeMesh(TEXT("PrintBack"), Plane, Actor.PrintBackColor);
+
+		UTextRenderComponent* DateTextComponent = NewObject<UTextRenderComponent>(&Actor, TEXT("PrintBackDate"));
+		DateTextComponent->SetMobility(EComponentMobility::Movable);
+		DateTextComponent->SetupAttachment(Actor.SceneRoot);
+		DateTextComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		DateTextComponent->SetGenerateOverlapEvents(false);
+		DateTextComponent->SetCastShadow(false);
+		DateTextComponent->SetHorizontalAlignment(EHorizTextAligment::EHTA_Center);
+		DateTextComponent->SetVerticalAlignment(EVerticalTextAligment::EVRTA_TextCenter);
+		DateTextComponent->SetTextRenderColor(FColor(0x5E, 0x58, 0x50));
+		DateTextComponent->SetVisibility(false);
+		DateTextComponent->RegisterComponent();
+		Actor.AddInstanceComponent(DateTextComponent);
+		Actor.PrintBackDateText = DateTextComponent;
+		return Actor.PrintEdgeMesh && Actor.PrintBackMesh;
+	}
+
+	static void BeginPlay(AMemoryPhotoActor& Actor)
+	{
+		if (!MRPhotoPrint_IsEnabled() || !Actor.PhotoMesh)
+		{
+			return;
+		}
+		Actor.PrintMotion = MakePimpl<FMemoryPhotoPrintMotionState>();
+		FMemoryPhotoPrintMotionState& State = *Actor.PrintMotion;
+		State.PhotoBaseLocation = Actor.PhotoMesh->GetRelativeLocation();
+		State.PhotoBaseRotation = Actor.PhotoMesh->GetRelativeRotation().Quaternion();
+		if (!CreatePaper(Actor))
+		{
+			Actor.PrintMotion.Reset();
+			return;
+		}
+		State.bPaperReady = true;
+		LayoutPaper(Actor, true);
+		ApplyConfigs(Actor, State);
+		UpdateBackText(Actor);
+	}
+
+	// Turns every print part to Angle about the vertical axis through the sheet's centre.
+	static void ApplyFlipAngle(AMemoryPhotoActor& Actor, FMemoryPhotoPrintMotionState& State, float Angle, bool bForce)
+	{
+		if (!bForce && Angle == State.AppliedAngle)
+		{
+			return;
+		}
+		State.AppliedAngle = Angle;
+		const bool bRest = Angle == 0.0f;
+		const FQuat Turn(State.UpAxis, FMath::DegreesToRadians(Angle));
+		auto Place = [&State, &Turn, bRest](USceneComponent* Component, const FVector& Location, const FQuat& Rotation)
+		{
+			if (!Component)
+			{
+				return;
+			}
+			if (bRest)
+			{
+				Component->SetRelativeLocationAndRotation(Location, Rotation);
+				return;
+			}
+			Component->SetRelativeLocationAndRotation(State.SheetCentre + Turn.RotateVector(Location - State.SheetCentre), Turn * Rotation);
+		};
+		Place(Actor.PhotoMesh, State.PhotoBaseLocation, State.PhotoBaseRotation);
+		Place(Actor.PrintEdgeMesh, State.SheetCentre, State.SheetRotation);
+		Place(Actor.PrintBackMesh, State.BackLocation, State.BackRotation);
+		Place(Actor.PrintBackDateText, State.TextLocation, State.TextRotation);
+	}
+
+	static void LayoutPaper(AMemoryPhotoActor& Actor, bool bForce)
+	{
+		FMemoryPhotoPrintMotionState* StatePtr = Actor.PrintMotion.Get();
+		if (!StatePtr || !StatePtr->bPaperReady || !Actor.PhotoMesh)
+		{
+			return;
+		}
+		FMemoryPhotoPrintMotionState& State = *StatePtr;
+
+		const float PhotoWidth = Actor.GetDisplayWidth();
+		const float PhotoHeight = Actor.GetDisplayHeight();
+		const float Border = Actor.PrintBorderOverrideCm >= 0.0f ? Actor.PrintBorderOverrideCm : FMath::Max(Actor.PrintBorderCm, 0.0f);
+		const float Bottom = Actor.PrintBorderBottomOverrideCm >= 0.0f ? Actor.PrintBorderBottomOverrideCm : FMath::Max(Actor.PrintBorderBottomCm, 0.0f);
+		const float Thickness = FMath::Max(Actor.PrintThicknessCm, 0.01f);
+		// Paper sizes are real centimetres at the layout's scale, so they stay put under hover and expand.
+		const FVector ScaleSource = Actor.bHasStoredOriginalTransform ? Actor.LayoutTransform.GetScale3D() : Actor.GetActorScale3D();
+		const float Scale = FMath::Max(ScaleSource.GetAbsMax(), 0.01f);
+
+		// Photo axes from its mesh: X is the width, Y the height and Z the front normal. Image-up is
+		// whichever way along Y points up in the world (photos display upright today). Decided once,
+		// from the first clearly upright pose, so a tilted layout later cannot turn the border over.
+		const FQuat PhotoRotation = State.PhotoBaseRotation;
+		const FVector MeshY = PhotoRotation.RotateVector(FVector::YAxisVector);
+		bool bJustResolvedUp = false;
+		if (!State.bUpResolved)
+		{
+			const FQuat ActorRotation = Actor.bHasStoredOriginalTransform ? Actor.LayoutTransform.GetRotation() : Actor.GetActorQuat();
+			const float WorldUp = static_cast<float>(ActorRotation.RotateVector(MeshY).Z);
+			if (FMath::Abs(WorldUp) > 0.3f)
+			{
+				State.UpSign = WorldUp < 0.0f ? -1.0f : 1.0f;
+				State.bUpResolved = true;
+				bJustResolvedUp = true;
+			}
+		}
+
+		const bool bSame = State.bHasLayout && !bJustResolvedUp
+			&& PhotoWidth == State.KeyPhotoWidth && PhotoHeight == State.KeyPhotoHeight
+			&& Border == State.KeyBorder && Bottom == State.KeyBottom
+			&& Thickness == State.KeyThickness && Scale == State.KeyScale;
+		if (!bForce && bSame)
+		{
+			return;
+		}
+		if (!bForce && State.bHasLayout && State.bBackShowing)
+		{
+			// Resizing a card whose back faces the viewer would pop: wait for the edge-on moment.
+			State.bLayoutPending = true;
+			return;
+		}
+		State.bLayoutPending = false;
+		State.bHasLayout = true;
+		State.KeyPhotoWidth = PhotoWidth;
+		State.KeyPhotoHeight = PhotoHeight;
+		State.KeyBorder = Border;
+		State.KeyBottom = Bottom;
+		State.KeyThickness = Thickness;
+		State.KeyScale = Scale;
+
+		State.WidthAxis = PhotoRotation.RotateVector(FVector::XAxisVector);
+		State.UpAxis = MeshY * State.UpSign;
+		State.NormalAxis = PhotoRotation.RotateVector(FVector::ZAxisVector);
+
+		FVector BoundsMin = FVector::ZeroVector;
+		FVector BoundsMax = FVector::ZeroVector;
+		Actor.PhotoMesh->GetLocalBounds(BoundsMin, BoundsMax);
+		const FVector PhotoCentre = State.PhotoBaseLocation
+			+ PhotoRotation.RotateVector((BoundsMin + BoundsMax) * 0.5f * Actor.PhotoMesh->GetRelativeScale3D());
+
+		const float LocalPerCm = 1.0f / Scale;
+		const float BorderLocal = Border * LocalPerCm;
+		const float BottomLocal = Bottom * LocalPerCm;
+		State.LocalPerWorldCm = LocalPerCm;
+		State.ThicknessLocal = Thickness * LocalPerCm;
+		State.ProudLocal = MRPhotoPrint_ProudCm * LocalPerCm;
+		State.SheetWidth = PhotoWidth + 2.0f * BorderLocal;
+		State.SheetHeight = PhotoHeight + BorderLocal + BottomLocal;
+
+		const FVector Up = State.UpAxis;
+		const FVector Normal = State.NormalAxis;
+		State.SheetCentre = PhotoCentre + Up * ((BorderLocal - BottomLocal) * 0.5f) - Normal * (State.ProudLocal + State.ThicknessLocal * 0.5f);
+		State.SheetRotation = PhotoRotation;
+		State.TopEdgeCentre = State.SheetCentre + Up * (State.SheetHeight * 0.5f);
+		State.BackLocation = State.SheetCentre - Normal * (State.ThicknessLocal * 0.5f + State.ProudLocal);
+		// The engine plane faces +Z; half a turn about its Y makes the back face -Normal.
+		State.BackRotation = PhotoRotation * FQuat(FVector::YAxisVector, PI);
+		State.TextLocation = State.SheetCentre - Normal * (State.ThicknessLocal * 0.5f + 2.0f * State.ProudLocal)
+			- Up * (State.SheetHeight * 0.5f - BottomLocal * 0.5f);
+		// Text reads from its +X side: face away from the photo, upright along image-up.
+		State.TextRotation = FRotationMatrix::MakeFromXZ(-Normal, Up).ToQuat();
+		State.bDateFits = Bottom >= MRPhotoPrint_DateMinBorderCm;
+
+		// Engine cube and plane are 100 cm across.
+		if (Actor.PrintEdgeMesh)
+		{
+			Actor.PrintEdgeMesh->SetRelativeScale3D(FVector(State.SheetWidth, State.SheetHeight, State.ThicknessLocal) / 100.0f);
+		}
+		if (Actor.PrintBackMesh)
+		{
+			Actor.PrintBackMesh->SetRelativeScale3D(FVector(State.SheetWidth / 100.0f, State.SheetHeight / 100.0f, 1.0f));
+		}
+		if (Actor.PrintBackDateText)
+		{
+			Actor.PrintBackDateText->SetWorldSize(FMath::Min(MRPhotoPrint_DateWorldCm, Bottom * 0.6f) * LocalPerCm);
+		}
+
+		ApplyFlipAngle(Actor, State, State.DisplayAngle, true);
+		FitHoverFrame(Actor);
+		State.Settle.Config.RotationAxisLocal = State.WidthAxis;
+		State.Follower.Config.FrontAxisLocal = State.NormalAxis;
+		State.Follower.Config.UpAxisLocal = State.UpAxis;
+	}
+
+	// The hover halo (child of PhotoMesh) moves behind the sheet and grows to the sheet's size, so it
+	// rims the paper instead of hiding behind it.
+	static void FitHoverFrame(AMemoryPhotoActor& Actor)
+	{
+		FMemoryPhotoPrintMotionState* State = Actor.PrintMotion.Get();
+		if (!State || !State->bHasLayout || !Actor.HoverFrameMesh || !Actor.PhotoMesh)
+		{
+			return;
+		}
+		const FVector PhotoScale = Actor.PhotoMesh->GetRelativeScale3D();
+		if (FMath::Abs(PhotoScale.X) < KINDA_SMALL_NUMBER || FMath::Abs(PhotoScale.Y) < KINDA_SMALL_NUMBER || FMath::Abs(PhotoScale.Z) < KINDA_SMALL_NUMBER)
+		{
+			return;
+		}
+		const FVector Behind = State->SheetCentre - State->NormalAxis * (State->ThicknessLocal * 0.5f + 3.0f * State->ProudLocal);
+		const FVector Relative = State->PhotoBaseRotation.UnrotateVector(Behind - State->PhotoBaseLocation) / PhotoScale;
+		Actor.HoverFrameMesh->SetRelativeLocation(Relative);
+		Actor.HoverFrameMesh->SetRelativeScale3D(FVector(
+			State->SheetWidth * Actor.HoverFrameScale.X / (100.0f * PhotoScale.X),
+			State->SheetHeight * Actor.HoverFrameScale.Y / (100.0f * PhotoScale.Y),
+			Actor.HoverFrameScale.Z));
+	}
+
+	static void UpdateBackText(AMemoryPhotoActor& Actor)
+	{
+		FMemoryPhotoPrintMotionState* State = Actor.PrintMotion.Get();
+		if (!State || !Actor.PrintBackDateText)
+		{
+			return;
+		}
+		const bool bVisible = MRPhotoPrint_IsEnabled()
+			&& State->bDateFits
+			&& !Actor.PhotoDate.IsEmpty()
+			&& !State->bPaperHiddenByOpacity
+			&& (State->bBackShowing || State->Flip.IsFlipping() || Actor.PrintState == EMemoryRoomPrintState::Held);
+		if (bVisible)
+		{
+			Actor.PrintBackDateText->SetText(Actor.PhotoDate);
+		}
+		if (Actor.PrintBackDateText->IsVisible() != bVisible)
+		{
+			Actor.PrintBackDateText->SetVisibility(bVisible);
+		}
+	}
+
+	static void OnOpacity(AMemoryPhotoActor& Actor, float Opacity)
+	{
+		FMemoryPhotoPrintMotionState* State = Actor.PrintMotion.Get();
+		if (!State || !State->bPaperReady)
+		{
+			return;
+		}
+		const bool bHide = Opacity < MRPhotoPrint_PaperMinOpacity;
+		if (bHide == State->bPaperHiddenByOpacity)
+		{
+			return;
+		}
+		State->bPaperHiddenByOpacity = bHide;
+		if (Actor.PrintEdgeMesh)
+		{
+			Actor.PrintEdgeMesh->SetVisibility(!bHide);
+		}
+		if (Actor.PrintBackMesh)
+		{
+			Actor.PrintBackMesh->SetVisibility(!bHide);
+		}
+		UpdateBackText(Actor);
+	}
+
+	static FTransform HomeTarget(const AMemoryPhotoActor& Actor, const FMemoryPhotoPrintMotionState& State)
+	{
+		return State.bHomeSet ? Actor.PrintHome.HomeWorld : Actor.LayoutTransform;
+	}
+
+	// True while the print drives the actor transform itself (held, flying, settling, placed...).
+	static bool OwnsTransform(const AMemoryPhotoActor& Actor)
+	{
+		const FMemoryPhotoPrintMotionState* State = Active(Actor);
+		return State && (Actor.PrintState != EMemoryRoomPrintState::Home
+			|| State->Flight.IsActive() || State->Settle.IsActive() || State->GraceRemaining > 0.0f);
+	}
+
+	static bool BlocksIdleDrift(const AMemoryPhotoActor& Actor)
+	{
+		return Active(Actor) && (Actor.bPrintHanging || OwnsTransform(Actor));
+	}
+
+	static bool WantsTick(const AMemoryPhotoActor& Actor)
+	{
+		const FMemoryPhotoPrintMotionState* State = Active(Actor);
+		return State && (State->Flip.IsFlipping()
+			|| State->GraceRemaining > 0.0f
+			|| State->Flight.IsActive()
+			|| State->Settle.IsActive()
+			|| State->PendingAutoFlipAt >= 0.0
+			|| (Actor.bPrintHanging && State->bHangAwake && !Actor.IsHidden()));
+	}
+
+	static bool HangPoseIsZero(const FMemoryPhotoPrintMotionState& State)
+	{
+		return State.HangPose.PitchDegrees == 0.0f && State.HangPose.YawDegrees == 0.0f;
+	}
+
+	// Base with the hang pose applied about the top edge (pitch about the width, yaw about up).
+	static FTransform HangTransform(const FMemoryPhotoPrintMotionState& State, const FTransform& Base)
+	{
+		if (HangPoseIsZero(State))
+		{
+			return Base;
+		}
+		const FQuat Swing = FQuat(State.WidthAxis, FMath::DegreesToRadians(State.HangPose.PitchDegrees))
+			* FQuat(State.UpAxis, FMath::DegreesToRadians(State.HangPose.YawDegrees));
+		const FTransform AboutPivot = FTransform(-State.TopEdgeCentre) * FTransform(Swing) * FTransform(State.TopEdgeCentre);
+		return AboutPivot * Base;
+	}
+
+	// Called from SetLayoutTransform after the new layout is stored. True = the print owns the
+	// transform right now, so the caller must not move the actor.
+	static bool OnLayoutTransform(AMemoryPhotoActor& Actor)
+	{
+		FMemoryPhotoPrintMotionState* State = Active(Actor);
+		if (!State)
+		{
+			return false;
+		}
+		LayoutPaper(Actor, false);
+		if (!OwnsTransform(Actor))
+		{
+			return false;
+		}
+		if (!State->bHomeSet)
+		{
+			if (State->Flight.IsActive())
+			{
+				State->Flight.SetHome(Actor.LayoutTransform);
+			}
+			else if (State->Settle.IsActive() && Actor.PrintState == EMemoryRoomPrintState::Home)
+			{
+				State->Settle.SetTarget(Actor.LayoutTransform);
+			}
+		}
+		return true;
+	}
+
+	// After the actor snapped to its layout: keep a hanging print's current swing.
+	static void ApplyRestPose(AMemoryPhotoActor& Actor)
+	{
+		const FMemoryPhotoPrintMotionState* State = Active(Actor);
+		if (State && Actor.bPrintHanging && !HangPoseIsZero(*State))
+		{
+			Actor.SetActorTransform(HangTransform(*State, Actor.LayoutTransform), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+	}
+
+	static void ScheduleGust(AMemoryPhotoActor& Actor, double FromTime)
+	{
+		FMemoryPhotoPrintMotionState* State = Active(Actor);
+		UWorld* World = Actor.GetWorld();
+		if (!State || !World)
+		{
+			return;
+		}
+		World->GetTimerManager().ClearTimer(State->GustTimer);
+		if (!Actor.bPrintHanging || Actor.PrintSwayScale <= 0.0f)
+		{
+			return;
+		}
+		// Once per gust: walk forward to the next time a gust passes this print.
+		const double Now = World->GetTimeSeconds();
+		double WakeAt = FromTime + MRPhotoPrint_GustSearchSeconds;
+		for (float Ahead = MRPhotoPrint_GustSearchStepSeconds; Ahead <= MRPhotoPrint_GustSearchSeconds; Ahead += MRPhotoPrint_GustSearchStepSeconds)
+		{
+			if (FMRPrintHangSway::GustGainAt(FromTime + Ahead, State->AlongLineCm, 0, State->Sway.Config) > MRPhotoPrint_GustAwakeGain)
+			{
+				WakeAt = FromTime + Ahead;
+				break;
+			}
+		}
+		TWeakObjectPtr<AMemoryPhotoActor> WeakActor(&Actor);
+		World->GetTimerManager().SetTimer(State->GustTimer, FTimerDelegate::CreateWeakLambda(&Actor, [WeakActor]()
+		{
+			if (AMemoryPhotoActor* Photo = WeakActor.Get())
+			{
+				FMemoryPhotoPrintMotionState::WakeForGust(*Photo);
+			}
+		}), static_cast<float>(FMath::Max(WakeAt - Now, 0.01)), false);
+	}
+
+	static void WakeForGust(AMemoryPhotoActor& Actor)
+	{
+		FMemoryPhotoPrintMotionState* State = Active(Actor);
+		if (!State || !Actor.bPrintHanging)
+		{
+			return;
+		}
+		const double Now = GetNow(Actor);
+		FVector Camera;
+		const bool bNear = !GetCameraLocation(Actor, Camera)
+			|| FVector::DistSquared(Camera, Actor.GetActorLocation()) <= FMath::Square(MRPhotoPrint_SwayWakeDistanceCm);
+		if (Actor.IsHidden() || !bNear)
+		{
+			// Hidden or far: skip this gust, look for the next.
+			ScheduleGust(Actor, Now + State->Sway.Config.GustSeconds);
+			return;
+		}
+		State->bHangAwake = true;
+		Actor.UpdateTickEnabled();
+	}
+
+	static void StepHang(AMemoryPhotoActor& Actor, FMemoryPhotoPrintMotionState& State, float Dt, double Now)
+	{
+		// Wind only during a gust, rising and falling with it, so a print between gusts rests still.
+		const float Gain = FMRPrintHangSway::GustGainAt(Now, State.AlongLineCm, 0, State.Sway.Config);
+		State.Sway.SetWindScale(Actor.PrintSwayScale * (Gain - 1.0f) / FMath::Max(Gain, 1.0f));
+		State.HangPose = State.Sway.Step(Dt, Now, State.AlongLineCm);
+
+		const bool bSwinging = Now < State.SwingQuietAt;
+		const bool bGust = Gain > MRPhotoPrint_GustAwakeGain;
+		if (!bSwinging && !bGust)
+		{
+			State.bHangAwake = false;
+			State.HangPose = FMRPrintHangPose();
+			State.Sway.ResetSwing();
+			ScheduleGust(Actor, Now);
+		}
+
+		if (!Actor.bExpanded && !Actor.bHovered && !Actor.bAnimating && !Actor.bHoverFollowing)
+		{
+			Actor.SetActorTransform(HangTransform(State, Actor.LayoutTransform), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+	}
+
+	static void FinishReturn(AMemoryPhotoActor& Actor, FMemoryPhotoPrintMotionState& State)
+	{
+		const FTransform Home = HomeTarget(Actor, State);
+		Actor.PrintState = EMemoryRoomPrintState::Home;
+		Actor.SetActorTransform(Home, false, nullptr, ETeleportType::TeleportPhysics);
+		Actor.TargetTransform = Actor.LayoutTransform;
+		Actor.AnimationStartTransform = Actor.LayoutTransform;
+		Actor.bAnimating = false;
+		Actor.bHoverFollowing = false;
+		PlayFeedback(Actor, EMemoryRoomFeedback::PhotoReturn);
+
+		if (Actor.bPrintHanging && Actor.PrintSwayScale > 0.0f)
+		{
+			// Lands on the line with a swing that settles over about 2 s.
+			State.Sway.ResetSwing();
+			State.Sway.AddSwing(State.Sway.Config.ReturnSwingDegrees);
+			State.SwingQuietAt = GetNow(Actor) + State.Sway.Config.ImpulseSettleSeconds * MRPhotoPrint_SwingAwakeFactor;
+			State.bHangAwake = true;
+		}
+		else
+		{
+			State.Settle.Start(Home, Home);
+		}
+		UpdateBackText(Actor);
+	}
+
+	static void Tick(AMemoryPhotoActor& Actor, float Dt)
+	{
+		FMemoryPhotoPrintMotionState* StatePtr = Active(Actor);
+		if (!StatePtr)
+		{
+			return;
+		}
+		FMemoryPhotoPrintMotionState& State = *StatePtr;
+		const double Time = GetNow(Actor);
+
+		if (State.PendingAutoFlipAt >= 0.0 && Time >= State.PendingAutoFlipAt && !State.Flip.IsFlipping())
+		{
+			State.PendingAutoFlipAt = -1.0;
+			if (State.bBackShowing)
+			{
+				Actor.SetPrintFace(EMemoryRoomPrintFace::Front, true);
+			}
+		}
+
+		if (State.Flip.IsFlipping())
+		{
+			const FMRPrintFlipStep Step = State.Flip.Step(Dt);
+			State.DisplayAngle = Step.AngleDegrees;
+			bool bPlaced = false;
+			if (Step.bSwapNow)
+			{
+				// Edge-on: the faces swap here, and a size change that waited behind the back lands now.
+				State.bBackShowing = !Step.bFrontVisible;
+				if (State.bLayoutPending)
+				{
+					LayoutPaper(Actor, true);
+					bPlaced = true;
+				}
+				if (Step.bFrontVisible)
+				{
+					PlayFeedback(Actor, EMemoryRoomFeedback::PrintFlip);
+				}
+			}
+			if (!bPlaced)
+			{
+				ApplyFlipAngle(Actor, State, Step.AngleDegrees, false);
+			}
+			if (Step.bFinished)
+			{
+				const bool bUp = State.Flip.IsTargetFaceUp();
+				Actor.PrintFace = bUp ? EMemoryRoomPrintFace::Front : EMemoryRoomPrintFace::Back;
+				State.bBackShowing = !bUp;
+				if (bUp && State.bLayoutPending)
+				{
+					LayoutPaper(Actor, true);
+				}
+			}
+			UpdateBackText(Actor);
+		}
+
+		if (State.GraceRemaining > 0.0f)
+		{
+			State.GraceRemaining -= Dt;
+			if (State.GraceRemaining <= 0.0f)
+			{
+				State.GraceRemaining = 0.0f;
+				Actor.StartReturnHome();
+			}
+		}
+
+		if (State.Flight.IsActive())
+		{
+			const FMRPrintMotionStep Step = State.Flight.Step(Dt);
+			Actor.SetActorTransform(Step.Transform, false, nullptr, ETeleportType::TeleportPhysics);
+			if (Step.bFinished)
+			{
+				FinishReturn(Actor, State);
+			}
+		}
+		else if (State.Settle.IsActive())
+		{
+			const FMRPrintMotionStep Step = State.Settle.Step(Dt);
+			Actor.SetActorTransform(Step.Transform, false, nullptr, ETeleportType::TeleportPhysics);
+			if (Step.bContactNow)
+			{
+				PlayFeedback(Actor, EMemoryRoomFeedback::PhotoSettle);
+			}
+		}
+		else if (Actor.bPrintHanging && State.bHangAwake && Actor.PrintState == EMemoryRoomPrintState::Home)
+		{
+			StepHang(Actor, State, Dt, Time);
+		}
+	}
+
+	static void OnTextureApplied(AMemoryPhotoActor& Actor)
+	{
+		FMemoryPhotoPrintMotionState* State = Active(Actor);
+		if (!State)
+		{
+			return;
+		}
+		const bool bHeadingDown = State->Flip.IsFlipping() ? !State->Flip.IsTargetFaceUp() : State->bBackShowing;
+		if (!bHeadingDown)
+		{
+			return;
+		}
+		// Take the next free flip slot, at least 120 ms after the last one anywhere.
+		const double Time = GetNow(Actor);
+		if (MRPhotoPrint_LastAutoFlipTime > Time + 60.0 || MRPhotoPrint_LastAutoFlipTime < 0.0)
+		{
+			MRPhotoPrint_LastAutoFlipTime = Time - MRPhotoPrint_AutoFlipSpacingSeconds; // new world or first flip
+		}
+		const double Slot = FMath::Max(Time, MRPhotoPrint_LastAutoFlipTime + MRPhotoPrint_AutoFlipSpacingSeconds);
+		MRPhotoPrint_LastAutoFlipTime = Slot;
+		State->PendingAutoFlipAt = Slot;
+		Actor.UpdateTickEnabled();
+	}
+
+	// The print's grip point on the paper and the actor transform that puts it at GripWorld.
+	static FTransform MakeHeldTarget(const AMemoryPhotoActor& Actor, const FMemoryPhotoPrintMotionState& State, const FTransform& GripWorld)
+	{
+		const FQuat GripRotation = GripWorld.GetRotation().GetNormalized();
+		// The print stands on the hand facing back along the grip's -X (toward the user), upright along its Z.
+		const FQuat Desired = FRotationMatrix::MakeFromXZ(-GripRotation.GetForwardVector(), GripRotation.GetUpVector()).ToQuat()
+			* FRotationMatrix::MakeFromXZ(State.NormalAxis, State.UpAxis).ToQuat().Inverse();
+
+		const FVector ViewerRight = FVector::CrossProduct(State.UpAxis, -State.NormalAxis).GetSafeNormal();
+		const float ThumbSide = Actor.PrintHeldHand == EMemoryRoomHand::Right ? 1.0f : -1.0f;
+		const FVector GripLocal = State.SheetCentre
+			- State.UpAxis * (State.SheetHeight * 0.5f - MRPhotoPrint_GripInsetCm * State.LocalPerWorldCm)
+			+ ViewerRight * (ThumbSide * MRPhotoPrint_GripThumbFraction * State.SheetWidth);
+
+		const FVector Scale = State.HeldScale;
+		return FTransform(Desired, GripWorld.GetLocation() - Desired.RotateVector(GripLocal * Scale), Scale);
+	}
+
+	static void StopMotion(AMemoryPhotoActor& Actor, FMemoryPhotoPrintMotionState& State)
+	{
+		State.GraceRemaining = 0.0f;
+		State.Settle = FMRPrintSettle();
+		State.Flight = FMRPrintReturnFlight();
+		ApplyConfigs(Actor, State);
+	}
+
+	static void SetFlexAmount(AMemoryPhotoActor& Actor, FMemoryPhotoPrintMotionState& State, float Amount)
+	{
+		if (!Actor.DynamicMaterial)
+		{
+			return;
+		}
+		if (State.FlexParamState < 0)
+		{
+			State.FlexParamState = Actor.MaterialHasScalarParameter(TEXT("FlexAmount")) ? 1 : 0;
+		}
+		if (State.FlexParamState == 1)
+		{
+			Actor.DynamicMaterial->SetScalarParameterValue(TEXT("FlexAmount"), Amount);
+		}
+	}
+};
+
 AMemoryPhotoActor::AMemoryPhotoActor()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -639,6 +1462,8 @@ void AMemoryPhotoActor::BeginPlay()
 	UpdateHoverFeedback();
 	UpdateMetadataText();
 	SetMetadataAlpha(0.0f);
+
+	FMemoryPhotoPrintMotionState::BeginPlay(*this);
 }
 
 void AMemoryPhotoActor::Tick(float DeltaTime)
@@ -703,6 +1528,8 @@ void AMemoryPhotoActor::Tick(float DeltaTime)
 	{
 		ApplyIdleDrift();
 	}
+
+	FMemoryPhotoPrintMotionState::Tick(*this, DeltaTime);
 
 	UpdateTickEnabled();
 }
@@ -851,6 +1678,7 @@ void AMemoryPhotoActor::PopulateMetadataFromFilePath(const FString& FilePath)
 	PhotoCaption = FText::GetEmpty();
 
 	UpdateMetadataText();
+	FMemoryPhotoPrintMotionState::UpdateBackText(*this);
 }
 
 void AMemoryPhotoActor::LoadImageFromFileAsync(const FString& FilePath, int32 MaximumRuntimeTextureDimension)
@@ -1005,6 +1833,8 @@ bool AMemoryPhotoActor::ApplyRuntimeTexture(const FString& SourceId, UTexture2D*
 	SetPhotoBrightness(PhotoBrightness);
 	ApplyFrameStyleToMaterial();
 	ApplyDisplaySizeFromLoadedImage();
+	// A face-down print turns itself face-up now that it has a picture.
+	FMemoryPhotoPrintMotionState::OnTextureApplied(*this);
 	return true;
 }
 
@@ -1054,6 +1884,12 @@ void AMemoryPhotoActor::SetLayoutTransform(const FTransform& NewLayoutTransform,
 	LastLayoutScrollOffset = CurrentScrollOffset;
 	bHasStoredOriginalTransform = true;
 
+	// Held, flying home, settling or placed: the print drives itself; only the layout is stored.
+	if (FMemoryPhotoPrintMotionState::OnLayoutTransform(*this))
+	{
+		return;
+	}
+
 	if (bExpanded)
 	{
 		return;
@@ -1071,6 +1907,7 @@ void AMemoryPhotoActor::SetLayoutTransform(const FTransform& NewLayoutTransform,
 	bAnimating = false;
 	bHoverFollowing = false;
 	SetActorTransform(LayoutTransform, false, nullptr, ETeleportType::TeleportPhysics);
+	FMemoryPhotoPrintMotionState::ApplyRestPose(*this);
 	UpdateTickEnabled();
 }
 
@@ -1245,6 +2082,8 @@ void AMemoryPhotoActor::ApplyViewingWindowState(float Opacity, float ScaleMultip
 		DynamicMaterial->SetScalarParameterValue(TEXT("ThreadBlur"), ClampedBlurAmount);
 	}
 
+	FMemoryPhotoPrintMotionState::OnOpacity(*this, ClampedOpacity);
+
 	// Visibility just changed, and drift only runs on visible photos.
 	UpdateTickEnabled();
 }
@@ -1388,7 +2227,7 @@ void AMemoryPhotoActor::RebuildTargetTransform(bool bStartNewAnimation)
 {
 	EnsureOriginalTransformStored();
 
-	if (bExpanded)
+	if (bExpanded || FMemoryPhotoPrintMotionState::OwnsTransform(*this))
 	{
 		return;
 	}
@@ -1538,6 +2377,7 @@ void AMemoryPhotoActor::ApplyDisplaySizeFromLoadedImage()
 	DisplayWidth = CalculatedDisplayWidth;
 	DisplayHeight = CalculatedDisplayHeight;
 	PhotoMesh->SetRelativeScale3D(BaseVisualScale);
+	FMemoryPhotoPrintMotionState::LayoutPaper(*this, false);
 
 	if (!LoadedFilePath.IsEmpty())
 	{
@@ -1609,6 +2449,7 @@ void AMemoryPhotoActor::UpdateHoverFeedback()
 			HoverFrameMesh->SetMaterial(0, HoverFrameMaterial);
 		}
 	}
+	FMemoryPhotoPrintMotionState::FitHoverFrame(*this);
 }
 
 void AMemoryPhotoActor::UpdateMetadataText()
@@ -1693,7 +2534,7 @@ void AMemoryPhotoActor::StartMetadataFade(bool bFadeIn)
 
 void AMemoryPhotoActor::UpdateTickEnabled()
 {
-	SetActorTickEnabled(bAnimating || bHoverFollowing || bMetadataFading || ShouldIdleDrift());
+	SetActorTickEnabled(bAnimating || bHoverFollowing || bMetadataFading || ShouldIdleDrift() || FMemoryPhotoPrintMotionState::WantsTick(*this));
 }
 
 bool AMemoryPhotoActor::ShouldIdleDrift() const
@@ -1706,7 +2547,8 @@ bool AMemoryPhotoActor::ShouldIdleDrift() const
 		&& !bAnimating
 		&& !bHoverFollowing
 		&& !IsHidden()
-		&& bHasStoredOriginalTransform;
+		&& bHasStoredOriginalTransform
+		&& !FMemoryPhotoPrintMotionState::BlocksIdleDrift(*this);
 }
 
 void AMemoryPhotoActor::ApplyIdleDrift()
@@ -1754,57 +2596,280 @@ bool AMemoryPhotoActor::MaterialHasScalarParameter(FName ParameterName) const
 	return DynamicMaterial->GetScalarParameterValue(ParameterName, Value);
 }
 
-// ---- Overnight wave-0 stubs (T7/T9/T2b replace these) ----
-// Inert: the print keeps today's look and motion until T7 fills these in.
+// ---- The print API (overnight T7) ----
+// With mr.Print.Enabled 0 (or no paper) every call falls through to the old behaviour.
 
 void AMemoryPhotoActor::SetPrintFace(EMemoryRoomPrintFace Face, bool bAnimate)
 {
-	// T7 fills this
+	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
+	if (!State || Face == EMemoryRoomPrintFace::Flipping)
+	{
+		return;
+	}
+
+	const bool bFaceUp = Face == EMemoryRoomPrintFace::Front;
+	if (!bFaceUp)
+	{
+		// Turned down on purpose (a cover): a self-flip that was waiting no longer applies.
+		State->PendingAutoFlipAt = -1.0;
+	}
+
+	if (!bAnimate)
+	{
+		State->Flip.SetFace(bFaceUp);
+		PrintFace = Face;
+		State->bBackShowing = !bFaceUp;
+		State->DisplayAngle = bFaceUp ? 0.0f : 180.0f;
+		if (bFaceUp && State->bLayoutPending)
+		{
+			FMemoryPhotoPrintMotionState::LayoutPaper(*this, true);
+		}
+		else
+		{
+			FMemoryPhotoPrintMotionState::ApplyFlipAngle(*this, *State, State->DisplayAngle, true);
+		}
+		FMemoryPhotoPrintMotionState::UpdateBackText(*this);
+		UpdateTickEnabled();
+		return;
+	}
+
+	State->Flip.StartFlip(bFaceUp);
+	if (!State->Flip.IsFlipping())
+	{
+		// Already resting on that face.
+		PrintFace = Face;
+		return;
+	}
+	PrintFace = EMemoryRoomPrintFace::Flipping;
+	FMemoryPhotoPrintMotionState::UpdateBackText(*this);
+	UpdateTickEnabled();
 }
 
 bool AMemoryPhotoActor::IsFaceDown() const
 {
-	// T7 fills this
-	return false;
+	const FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
+	return State && State->bBackShowing;
 }
 
 void AMemoryPhotoActor::SetHome(const FMemoryRoomPhotoHome& Home)
 {
-	// T7 fills this. Storing the home changes nothing on screen.
 	PrintHome = Home;
+	if (FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this))
+	{
+		State->bHomeSet = true;
+		if (State->Flight.IsActive())
+		{
+			State->Flight.SetHome(Home.HomeWorld);
+		}
+	}
 }
 
 void AMemoryPhotoActor::BeginHeld(EMemoryRoomHand Hand)
 {
-	// T7 fills this
+	PrintHeldHand = Hand;
+	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
+	if (!State)
+	{
+		PrintState = EMemoryRoomPrintState::Held;
+		return;
+	}
+
+	// Remember home before the hand moves the actor.
+	EnsureOriginalTransformStored();
+	FMemoryPhotoPrintMotionState::StopMotion(*this, *State);
+	if (bPrintHanging)
+	{
+		State->HangPose = FMRPrintHangPose();
+		State->Sway.ResetSwing();
+		State->bHangAwake = false;
+	}
+	bHovered = false;
+	UpdateHoverFeedback();
+	bAnimating = false;
+	bHoverFollowing = false;
+
+	PrintState = EMemoryRoomPrintState::Held;
+	State->HeldScale = GetActorScale3D();
+	State->Follower.Reset(GetActorTransform());
+	FMemoryPhotoPrintMotionState::UpdateBackText(*this);
+	UpdateTickEnabled();
 }
 
 void AMemoryPhotoActor::SetHeldTarget(const FTransform& GripWorld, float Dt)
 {
-	// T7 fills this
+	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
+	if (!State)
+	{
+		// Old behaviour: the photo sits rigidly on the grip.
+		if (PrintState == EMemoryRoomPrintState::Held)
+		{
+			SetActorLocationAndRotation(GripWorld.GetLocation(), GripWorld.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		return;
+	}
+	if (PrintState != EMemoryRoomPrintState::Held)
+	{
+		return;
+	}
+
+	const FTransform Target = FMemoryPhotoPrintMotionState::MakeHeldTarget(*this, *State, GripWorld);
+	FVector Eye = Target.GetLocation(); // no camera => no eye tilt
+	FMemoryPhotoPrintMotionState::GetCameraLocation(*this, Eye);
+	SetActorTransform(State->Follower.Step(Dt, Target, Eye), false, nullptr, ETeleportType::TeleportPhysics);
+	FMemoryPhotoPrintMotionState::SetFlexAmount(*this, *State, State->Follower.GetFlexAmount());
 }
 
 void AMemoryPhotoActor::EndHeld(EMemoryRoomReleaseKind Kind, FVector VelocityCmS)
 {
-	// T7 fills this
+	static_cast<void>(VelocityCmS);
+	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
+	if (!State)
+	{
+		PrintState = EMemoryRoomPrintState::Home;
+		if (Kind != EMemoryRoomReleaseKind::PlaceInSpace && Kind != EMemoryRoomReleaseKind::ThrowEnlarge)
+		{
+			StartReturnHome();
+		}
+		return;
+	}
+	if (PrintState != EMemoryRoomPrintState::Held)
+	{
+		return;
+	}
+	FMemoryPhotoPrintMotionState::SetFlexAmount(*this, *State, 0.0f);
+
+	switch (Kind)
+	{
+	case EMemoryRoomReleaseKind::PlaceInSpace:
+		PrintState = EMemoryRoomPrintState::Placed;
+		StartSettle();
+		break;
+	case EMemoryRoomReleaseKind::ThrowEnlarge:
+		// The caller (album / throw) places the enlarged print.
+		PrintState = EMemoryRoomPrintState::Enlarged;
+		break;
+	case EMemoryRoomReleaseKind::PullBack:
+	case EMemoryRoomReleaseKind::Cancel:
+		StartReturnHome();
+		break;
+	default:
+		// LetGo / Auto: it stays where it was let go for the grace, then flies home.
+		PrintState = EMemoryRoomPrintState::Returning;
+		State->GraceRemaining = FMath::Max(LetGoGraceSeconds, 0.0f);
+		if (State->GraceRemaining <= 0.0f)
+		{
+			StartReturnHome();
+		}
+		break;
+	}
+	FMemoryPhotoPrintMotionState::UpdateBackText(*this);
+	UpdateTickEnabled();
 }
 
 void AMemoryPhotoActor::StartReturnHome()
 {
-	// T7 fills this
+	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
+	if (!State)
+	{
+		// Old release: straight back to the layout.
+		PrintState = EMemoryRoomPrintState::Home;
+		if (bExpanded)
+		{
+			Collapse();
+		}
+		else if (bHasStoredOriginalTransform)
+		{
+			SetActorTransform(LayoutTransform, false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		return;
+	}
+
+	EnsureOriginalTransformStored();
+	FMemoryPhotoPrintMotionState::StopMotion(*this, *State);
+	if (bExpanded)
+	{
+		bExpanded = false;
+		bPendingCollapse = false;
+		bPendingMetadataFadeIn = false;
+		StartMetadataFade(false);
+	}
+	bHovered = false;
+	UpdateHoverFeedback();
+	bAnimating = false;
+	bHoverFollowing = false;
+
+	PrintState = EMemoryRoomPrintState::Returning;
+	State->Flight.Start(GetActorTransform(), FMemoryPhotoPrintMotionState::HomeTarget(*this, *State));
+	FMemoryPhotoPrintMotionState::UpdateBackText(*this);
+	UpdateTickEnabled();
 }
 
 void AMemoryPhotoActor::StartSettle()
 {
-	// T7 fills this
+	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
+	if (!State)
+	{
+		return;
+	}
+	FMemoryPhotoPrintMotionState::ApplyConfigs(*this, *State);
+	const FTransform Here = GetActorTransform();
+	State->Settle.Start(Here, Here);
+	UpdateTickEnabled();
 }
 
 void AMemoryPhotoActor::SetHangPivot(bool bHanging, float SwayScale)
 {
-	// T7 fills this
+	bPrintHanging = bHanging;
+	PrintSwayScale = FMath::Max(SwayScale, 0.0f);
+	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
+	if (!State)
+	{
+		return;
+	}
+
+	const bool bFree = !FMemoryPhotoPrintMotionState::OwnsTransform(*this) && !bExpanded && !bHovered && !bAnimating && !bHoverFollowing;
+	if (!bHanging)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(State->GustTimer);
+		}
+		State->HangPose = FMRPrintHangPose();
+		State->Sway.ResetSwing();
+		State->bHangAwake = false;
+		if (bFree && bHasStoredOriginalTransform)
+		{
+			SetActorTransform(LayoutTransform, false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		UpdateTickEnabled();
+		return;
+	}
+
+	if (!State->bSwayInitialized || State->SwaySeed != AssignedPhotoIndex)
+	{
+		State->Sway.Init(AssignedPhotoIndex * 7919 + 17);
+		State->SwaySeed = AssignedPhotoIndex;
+		State->bSwayInitialized = true;
+		FMemoryPhotoPrintMotionState::ApplyConfigs(*this, *State);
+	}
+	// Distance along the line: arc length around the world origin (the player's spawn, which the
+	// clothesline crescent is built around), so the gust phase runs from one end to the other.
+	EnsureOriginalTransformStored();
+	const FVector Where = LayoutTransform.GetLocation();
+	State->AlongLineCm = static_cast<float>(FVector2D(Where.X, Where.Y).Size() * FMath::Atan2(Where.Y, Where.X));
+
+	// Idle drift stops for hanging prints: bring the print back to plumb.
+	if (bFree && bHasStoredOriginalTransform && FMemoryPhotoPrintMotionState::HangPoseIsZero(*State))
+	{
+		SetActorTransform(LayoutTransform, false, nullptr, ETeleportType::TeleportPhysics);
+	}
+	FMemoryPhotoPrintMotionState::ScheduleGust(*this, FMemoryPhotoPrintMotionState::GetNow(*this));
+	UpdateTickEnabled();
 }
 
 void AMemoryPhotoActor::SetPrintBorderOverrideCm(float TopAndSidesCm, float BottomCm)
 {
-	// T7 fills this
+	PrintBorderOverrideCm = TopAndSidesCm >= 0.0f ? TopAndSidesCm : -1.0f;
+	PrintBorderBottomOverrideCm = BottomCm >= 0.0f ? BottomCm : -1.0f;
+	FMemoryPhotoPrintMotionState::LayoutPaper(*this, false);
 }
