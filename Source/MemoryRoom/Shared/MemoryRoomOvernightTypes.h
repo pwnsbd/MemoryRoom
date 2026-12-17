@@ -63,6 +63,14 @@ struct FMemoryRoomHandIntent
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Input")
 	float Confidence = 0.f;
+
+	// Palm-up pinch held long enough to summon the album or menu (mr.Hands.PalmSummon). One frame.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Input")
+	bool bSummonPressed = false;
+
+	// Tracking was lost while selecting and the grace window (0.30 s) is still running.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Input")
+	bool bInLostGrace = false;
 };
 
 /** How a grab ended. Controllers get the same verbs: their release is classified from motion history too. */
