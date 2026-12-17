@@ -36,6 +36,16 @@
 #include "Flow/MemoryRoomLoadFlowSubsystem.h"
 #include "Space/MemoryRoomSpaceSubsystem.h"
 #include "Space/MemoryRoomTravelSubsystem.h"
+#include "Feedback/MemoryRoomFeedbackSubsystem.h"
+#include "Core/MemoryRoomClotheslineLayout.h"
+#include "HAL/IConsoleManager.h"
+
+// mr.Meadow.Layout: 0 = vine spiral (default), 1 = clothesline in the Meadow (T9 owns the switch).
+static TAutoConsoleVariable<int32> CVarMRMgrB_MeadowLayout(
+	TEXT("mr.Meadow.Layout"),
+	0,
+	TEXT("Meadow layout: 0 = vine spiral (default), 1 = clothesline."),
+	ECVF_Default);
 
 // Overnight load-flow hooks (T9): private state plus the helpers every hook calls. Bodies sit at
 // the end of this file, next to the wave-0 stub block.
@@ -48,6 +58,15 @@ struct FMemoryRoomManagerOvernightFlow
 	bool bHoldingDark = false;
 	bool bArrivalReleased = false;
 
+	// Part b: the load-flow phase binding (unbound in EndPlay), the clothesline layout the
+	// interface hands out, whether a feedback table is set, and the one-time hand-input log.
+	FDelegateHandle PhaseHandle;
+	FMemoryRoomClotheslineLayout ClotheslineLayout;
+	bool bFeedbackTableSet = false;
+	bool bHandInputMissingLogged = false;
+
+	static void PushFeedbackTable(AMemoryRoomManager& M, const UMemoryRoomThemeAsset* Theme);
+	static void CreateHandInput(AMemoryRoomManager& M, bool bAllowRetry);
 	static FMemoryRoomManagerOvernightFlow& Get(AMemoryRoomManager& M);
 	static void OnBeginPlay(AMemoryRoomManager& M);
 	static bool BeginReload(AMemoryRoomManager& M, EMemoryRoomLoadReason Reason);
@@ -610,6 +629,32 @@ void AMemoryRoomManager::ToggleMemoryRoomMenu()
 	}
 }
 
+void AMemoryRoomManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// Load flow: drop the phase binding and any dark hold this manager still owns.
+	if (OvernightFlow.IsValid())
+	{
+		FMemoryRoomManagerOvernightFlow& S = *OvernightFlow;
+		if (S.PhaseHandle.IsValid())
+		{
+			if (UMemoryRoomLoadFlowSubsystem* Flow = UMemoryRoomLoadFlowSubsystem::Get(this))
+			{
+				Flow->OnPhaseChanged.Remove(S.PhaseHandle);
+			}
+			S.PhaseHandle.Reset();
+		}
+		if (S.bHoldingDark)
+		{
+			if (UMemoryRoomSpaceSubsystem* Spaces = UMemoryRoomSpaceSubsystem::Get(this))
+			{
+				Spaces->ReleaseDark(FName(TEXT("LoadFlow")), 0.0f);
+			}
+			S.bHoldingDark = false;
+		}
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
 // Called when the game starts or when spawned
 void AMemoryRoomManager::BeginPlay()
 {
@@ -724,6 +769,7 @@ void AMemoryRoomManager::BeginPlay()
 #endif
 	// Load flow: binds the phase listener; after a map travel, covers the build below in the dark.
 	FMemoryRoomManagerOvernightFlow::OnBeginPlay(*this);
+	FMemoryRoomManagerOvernightFlow::CreateHandInput(*this, /*bAllowRetry*/ true);
 	if (bBuildGalleryOnBeginPlay && bHasPhotoSourceChoice)
 	{
 #if PLATFORM_ANDROID
@@ -873,7 +919,7 @@ void AMemoryRoomManager::Tick(float DeltaTime)
 			if (!bScrollWhooshActive)
 			{
 				bScrollWhooshActive = true;
-				PlayThemeCue(ActiveAudio.ScrollWhoosh, ActiveAudio.ScrollWhooshVolume, FVector::ZeroVector);
+				PlayFeedbackOrThemeCue(EMemoryRoomFeedback::ScrollWhoosh, FVector::ZeroVector, ActiveAudio.ScrollWhoosh, ActiveAudio.ScrollWhooshVolume);
 			}
 		}
 		else
@@ -1769,6 +1815,8 @@ void AMemoryRoomManager::ApplyTheme()
 		}
 	}
 
+	FMemoryRoomManagerOvernightFlow::PushFeedbackTable(*this, Theme);
+
 	ApplyAmbientAudio();
 
 	UE_LOG(LogMemoryRoom, Log, TEXT("%s applied theme '%s'."), *GetName(), *Theme->ThemeName.ToString());
@@ -1776,12 +1824,12 @@ void AMemoryRoomManager::ApplyTheme()
 
 void AMemoryRoomManager::NotifyPhotoHovered(const FVector& WorldLocation)
 {
-	PlayThemeCue(ActiveAudio.HoverChime, ActiveAudio.HoverChimeVolume, WorldLocation);
+	PlayFeedbackOrThemeCue(EMemoryRoomFeedback::PhotoHover, WorldLocation, ActiveAudio.HoverChime, ActiveAudio.HoverChimeVolume);
 }
 
 void AMemoryRoomManager::NotifyPhotoGrabbed(const FVector& WorldLocation)
 {
-	PlayThemeCue(ActiveAudio.GrabTone, ActiveAudio.GrabToneVolume, WorldLocation);
+	PlayFeedbackOrThemeCue(EMemoryRoomFeedback::PhotoGrab, WorldLocation, ActiveAudio.GrabTone, ActiveAudio.GrabToneVolume);
 }
 
 FText AMemoryRoomManager::GetUserSettingText(EMemoryRoomUserSetting Setting) const
@@ -4624,8 +4672,8 @@ void FMemoryRoomManagerOvernightFlow::OnBeginPlay(AMemoryRoomManager& M)
 		return;
 	}
 	AMemoryRoomManager* Manager = &M;
-	// Weak: the header has no EndPlay to unbind in, so a dead manager is simply skipped.
-	Flow->OnPhaseChanged.AddWeakLambda(Manager, [Manager](EMemoryRoomLoadPhase Phase, EMemoryRoomLoadReason Reason)
+	// Weak as well as unbound in EndPlay: a dead manager is simply skipped.
+	Get(M).PhaseHandle = Flow->OnPhaseChanged.AddWeakLambda(Manager, [Manager](EMemoryRoomLoadPhase Phase, EMemoryRoomLoadReason Reason)
 	{
 		HandlePhase(*Manager, Phase, Reason);
 	});
@@ -4863,10 +4911,87 @@ void FMemoryRoomManagerOvernightFlow::ReleaseArrival(AMemoryRoomManager& M)
 	}
 }
 
+void FMemoryRoomManagerOvernightFlow::PushFeedbackTable(AMemoryRoomManager& M, const UMemoryRoomThemeAsset* Theme)
+{
+	UMemoryRoomFeedbackSubsystem* Bus = UMemoryRoomFeedbackSubsystem::Get(&M);
+	if (!Bus || !Theme)
+	{
+		return;
+	}
+	Bus->SetTable(Theme->FeedbackTable);
+	Bus->SetThemeFallback(Theme);
+	Get(M).bFeedbackTableSet = Theme->FeedbackTable != nullptr;
+}
+
+void FMemoryRoomManagerOvernightFlow::CreateHandInput(AMemoryRoomManager& M, bool bAllowRetry)
+{
+	if (M.HandInput)
+	{
+		return;
+	}
+	// mr.Hands.Enabled is registered by the hand component's own file; absent => on.
+	if (const IConsoleVariable* HandsEnabled = IConsoleManager::Get().FindConsoleVariable(TEXT("mr.Hands.Enabled")))
+	{
+		if (HandsEnabled->GetInt() == 0)
+		{
+			return;
+		}
+	}
+	FMemoryRoomManagerOvernightFlow& S = Get(M);
+	UClass* HandClass = FindObject<UClass>(nullptr, TEXT("/Script/MemoryRoom.MemoryRoomHandInputComponent"));
+	if (!HandClass || !HandClass->IsChildOf(UActorComponent::StaticClass()))
+	{
+		if (!S.bHandInputMissingLogged)
+		{
+			S.bHandInputMissingLogged = true;
+			UE_LOG(LogMemoryRoom, Verbose, TEXT("MemoryRoomHandInputComponent class not found; bare-hand input is not created."));
+		}
+		return;
+	}
+	UWorld* World = M.GetWorld();
+	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+	APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	if (!Pawn)
+	{
+		if (bAllowRetry && World)
+		{
+			// The pawn can arrive a frame after the manager: try once more next tick.
+			World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(&M, [&M]()
+			{
+				CreateHandInput(M, /*bAllowRetry*/ false);
+			}));
+		}
+		return;
+	}
+	if (UActorComponent* Existing = Pawn->FindComponentByClass(HandClass))
+	{
+		M.HandInput = Existing;
+		return;
+	}
+	UActorComponent* Component = NewObject<UActorComponent>(Pawn, HandClass, TEXT("MemoryRoomHandInput"));
+	Component->RegisterComponent();
+	M.HandInput = Component;
+}
+
 IMemoryRoomLayout* AMemoryRoomManager::GetInterfaceLayout()
 {
-	// T9/T10 fill this (see the T0b report: which task owns this body)
-	return nullptr;
+	const UMemoryRoomSpaceSubsystem* Spaces = UMemoryRoomSpaceSubsystem::Get(this);
+	const EMemoryRoomSpace Space = Spaces ? Spaces->GetCurrentSpace() : EMemoryRoomSpace::Meadow;
+	switch (Space)
+	{
+	case EMemoryRoomSpace::Meadow:
+		// Default 0: null, the inline vine spiral. The clothesline's owner (T10) rebuilds it.
+		if (CVarMRMgrB_MeadowLayout.GetValueOnGameThread() == 1)
+		{
+			return &FMemoryRoomManagerOvernightFlow::Get(*this).ClotheslineLayout;
+		}
+		return nullptr;
+	case EMemoryRoomSpace::Hallway:
+		return &HallwayLayout;
+	default:
+		// AlbumRoom has its own map and layout object (T11).
+		return nullptr;
+	}
 }
 
 void AMemoryRoomManager::SetPhotoHome(AMemoryPhotoActor* Photo, int32 PhotoIndex, const FTransform& HomeWorld, int32 AlbumSpread)
@@ -4876,7 +5001,16 @@ void AMemoryRoomManager::SetPhotoHome(AMemoryPhotoActor* Photo, int32 PhotoIndex
 
 void AMemoryRoomManager::PlayFeedbackOrThemeCue(EMemoryRoomFeedback Event, const FVector& Location, USoundBase* ThemeCue, float VolumeScale) const
 {
-	// T9 fills this. Until then: the old theme cue.
+	// The bus only when it is on and the theme has a feedback table; otherwise today's cue.
+	UMemoryRoomFeedbackSubsystem* Bus = UMemoryRoomFeedbackSubsystem::Get(this);
+	if (Bus && Bus->IsEnabled() && OvernightFlow.IsValid() && OvernightFlow->bFeedbackTableSet)
+	{
+		FMemoryRoomFeedbackContext Ctx;
+		Ctx.Location = Location;
+		Ctx.bSpatial = !Location.IsNearlyZero();
+		Bus->Play(Event, Ctx);
+		return;
+	}
 	PlayThemeCue(ThemeCue, VolumeScale, Location);
 }
 
