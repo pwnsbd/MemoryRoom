@@ -89,11 +89,13 @@ Pawan's order: image viewing first, cabin beautifying after. Contract: docs/cont
 
 | Task | What | Owner | Status |
 |---|---|---|---|
-| V1 | Remove the info card under a held photo; the bordered print stays | builder | pending |
-| V2 | Real tracked hands: Meta's hand mesh following his fingers, no gloves | builder | pending |
-| V3 | Throw a held photo and it flies out and stays big at a distance to view; pinch-and-pull brings it back | builder | pending |
-| V4 | Menu opens without the folder browser; it appears only on Choose folder | builder | pending |
-| V5 | Meta-style pointer: short fading ray + small cursor dot, no arrow | builder | pending |
+| V1 | Remove the info card under a held photo; the bordered print stays | builder | built (`feature/no-photo-info-card` 592716b) |
+| V2 | Real tracked hands: Meta's hand mesh following his fingers, no gloves | builder | built (`feature/tracked-hands` 3e94b77) |
+| V3 | Throw a held photo and it flies out and stays big at a distance to view; pinch-and-pull brings it back | builder + reviewer | built, review fixes in (`feature/throw-to-view` 592b2bb) |
+| V4 | Menu opens without the folder browser; it appears only on Choose folder | builder | built (`feature/menu-no-auto-folder` 4eef3c6); cause: constructor visibility never reached children |
+| V5 | Meta-style pointer: short fading ray + small cursor dot, no arrow | builder | built (`feature/meta-pointer` 5da0c73); uses the SDK's CursorMaterial |
+
+All five merge together on `test/viewing-all` (one line conflict, resolved) and the game target builds. Next: editor build + automation tests + play-session check (needs the editor closed), then PRs into `integration/2026-12-17`.
 
 Queued after the viewing PRs get a headset verdict:
 - Cabin assets: replace the low-quality props with real high-quality assets (Fab/Megascans or similar).
