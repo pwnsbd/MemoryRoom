@@ -30,6 +30,7 @@
 #include "GameFramework/PawnMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
+#include "Space/MeadowTimeOfDayDirector.h"
 #include "HAL/PlatformFileManager.h"
 #include "Misc/Paths.h"
 
@@ -615,30 +616,16 @@ void AMemoryRoomManager::BeginPlay()
 	{
 		AMemoryRoomSkyDomeActor::FindOrSpawn(GetWorld(), SkyDomeActorClass);
 	}
-	if (bUseWristDial)
+	// Nothing rides on the hand any more (Pawan, 2026-12-16): the menu, opened with Y or B, is the
+	// only control surface. Any wrist pucks or dial placed in a level are retired for this play
+	// session; the level itself is untouched.
+	for (TActorIterator<AMemoryRoomSkyButtonActor> It(GetWorld()); It; ++It)
 	{
-		// The dial does what the three pucks did, so retire any pucks placed in the level for
-		// this play session only; the level itself is untouched.
-		for (TActorIterator<AMemoryRoomSkyButtonActor> It(GetWorld()); It; ++It)
-		{
-			It->Destroy();
-		}
-		AMemoryRoomWristDialActor::FindOrSpawn(GetWorld(), WristDialActorClass);
+		It->Destroy();
 	}
-	else
+	for (TActorIterator<AMemoryRoomWristDialActor> It(GetWorld()); It; ++It)
 	{
-		if (bAutoSpawnSkyButton)
-		{
-			AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::TimeOfDay, FVector::ZeroVector, SkyButtonActorClass);
-		}
-		if (bAutoSpawnSettingsButton)
-		{
-			AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::Settings, SettingsButtonExtraOffset, SkyButtonActorClass);
-		}
-		if (bAutoSpawnResetPlacementsButton)
-		{
-			AMemoryRoomSkyButtonActor::FindOrSpawn(GetWorld(), EMemoryRoomWristButtonKind::ResetPlacements, ResetPlacementsButtonExtraOffset, SkyButtonActorClass);
-		}
+		It->Destroy();
 	}
 	if (bAutoSpawnDust)
 	{
@@ -1793,6 +1780,11 @@ void AMemoryRoomManager::GetUserSettingParts(EMemoryRoomUserSetting Setting, FTe
 	{
 	case EMemoryRoomUserSetting::TimeOfDay:
 	{
+		// The Meadow has baked views switched by its director; the older spaces use the sky dome.
+		for (TActorIterator<AMeadowTimeOfDayDirector> It(GetWorld()); It; ++It)
+		{
+			return Row(TEXT("Time of Day"), It->GetViewDisplayName());
+		}
 		const AMemoryRoomSkyDomeActor* Sky = FindSkyDome();
 		return Row(TEXT("Time of Day"), Sky ? Sky->GetTimeOfDayDisplayName().ToString() : TEXT("Sunset"));
 	}
@@ -1856,7 +1848,11 @@ void AMemoryRoomManager::AdjustUserSetting(EMemoryRoomUserSetting Setting, int32
 	switch (Setting)
 	{
 	case EMemoryRoomUserSetting::TimeOfDay:
-		if (AMemoryRoomSkyDomeActor* Sky = FindSkyDome())
+		if (TActorIterator<AMeadowTimeOfDayDirector> DirectorIt(GetWorld()); DirectorIt)
+		{
+			DirectorIt->CycleView(Direction);
+		}
+		else if (AMemoryRoomSkyDomeActor* Sky = FindSkyDome())
 		{
 			// One direction cycles forward; the other cycles back twice = forward once less.
 			Sky->CycleTimeOfDay();
