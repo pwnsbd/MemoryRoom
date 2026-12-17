@@ -90,3 +90,16 @@ Boundaries are my reading of Pawan's spoken ranges ("6 to 10", "to 2, like 3", "
 **Done-check.** Four sublevels exist, each flagged Lighting Scenario and baked; with `ForcedView` set to each in turn, PIE shows that view; with it unset, the view matches the PC clock; `PickView` tests pass; Pawan's headset verdict on all four.
 
 **Out of scope.** Changing view while the app is running; weather; moving sun.
+## Vine helix (branch feature/meadow-vine-helix; Pawan, 2026-12-16, by voice)
+
+"The helix is just vines where photos are hanging": one vine winds around the player along the photo spiral and the photos hang from it.
+
+- **Input:** the photo spiral curve, sampled with `FMemoryRoomSpiralLayout::EvaluateLocalPosition(MakeSpiralSettings(), PathOffset)` plus the manager's helix centre and `PhotoHeight`. No second copy of the curve maths.
+- **Output:** `AMeadowVineHelix`, an actor placed in the Meadow map. It draws the vine with two instanced static mesh components: stem segments and leaf clusters. Meshes and materials are editable properties (set in the map, not hard-coded paths).
+- **Placement:** the stem runs along the curve, raised by `VineRiseCm` (default: half the base photo height + 14 cm) so it sits just above the photos' top edges. It covers path offsets from `-StartMarginUnits` (default 4) to the last photo's offset + `EndMarginUnits` (default 4), capped at `MaxPathUnits` (default 75, five turns).
+- **Segments:** one stem instance per `SegmentLengthCm` (default 80) of arc, aimed at the next sample; leaf clusters every `LeafSpacingCm` (default 45) with deterministic variation (seeded by index, no `FMath::Rand`): yaw, a droop of 10 to 50 degrees, scale 0.8 to 1.25.
+- **Rebuild:** on BeginPlay, on `OnPhotoCountChanged` and `OnPhotoLibraryReloadCompleted`, and when any spiral setting or the helix centre has changed (cheap compare on a 0.5 s timer, not every frame).
+- **Errors:** no manager in the world, or a null mesh: log one warning and draw nothing.
+- **Perf:** 2 draw calls, at most 25k triangles in total with the default meshes, no tick, no dynamic shadows (cast shadow off), no collision.
+- **Out of scope:** changing how photos are placed or scroll; hanging strings between vine and photo; ivy assets from Fab.
+- **Done-check:** editor target builds with unity on; an automation test covers the pure sampling function (count and spacing of samples for a known settings struct, cap respected, deterministic for the same input); in a play session the vine follows the photo ring and rebuilds when the photo count changes. Headset verdict from Pawan before merge.
