@@ -69,3 +69,50 @@ Contract: docs/contracts/meadow-map.md, section "Time-of-day views".
 | T3 Morning and Day scenarios | Conductor (MCP) | Content/Maps/Meadow_Morning, Meadow_Day | baked, rendered |
 | T4 Night: stars + campfire | Conductor (MCP) | Content/Maps/Meadow_Night, Meadow_Sky | baked, rendered |
 | T5 Rebuild editor, place director, check all four | Conductor | Meadow.umap | ForcedView shows each view in PIE |
+
+## Overnight spatial build (branch `integration/2026-12-17`, 2026-12-17)
+
+Contract: docs/contracts/overnight-spatial.md. Spec and task table: docs/design/overnight/architecture.md section 6 (T0a–T13, M1). Builder branches are named `overnight/<task>` and merge into `integration/2026-12-17`; that branch reaches `main` by one PR after Pawan's headset verdict.
+
+| Wave | Tasks | Owner | Status |
+|---|---|---|---|
+| design | artist, interaction, sound, architecture proposals + table talk | 4 design agents | done |
+| assets | 52+ synthesised sounds (`SourceAudio/Overnight`), props in Blender (`SourceArt/Overnight`) | sound agent, prop artist | done (75 sounds imported under /Game/Audio/Overnight; 24 props) |
+| 0 | T0a shared types, T0b header declarations | builder | done, merged |
+| 1 | T1 load flow, T2a hand logic, T3 glass, T4 feedback, T5 album layout, T6 clothesline layout, T7 print, T8 space travel, M1 AlbumRoom map | builders + editor agent | done, merged |
+| 2 | T2b hand glue, T9 manager hooks, T10 spaces + clothesline actor, T11 album book, T12 menu table | builders | done, merged, plus T4b first-run cards, W3 integration pass, T12 menu table (behind mr.Menu.Table, off) |
+| 3 | T13 integrate, all tests, play-session checks, renders | Conductor + verifier | 49/49 automation tests pass; play-session checks run 2026-12-17; headset verdict pending (blocks merge to main) |
+
+## Image viewing (2026-12-17, after Pawan's first headset look)
+
+Pawan's order: image viewing first, cabin beautifying after. Contract: docs/contracts/image-viewing.md. Branches start from `integration/2026-12-17` (PR #15); each PR targets that branch.
+
+| Task | What | Owner | Status |
+|---|---|---|---|
+| V1 | Remove the info card under a held photo; the bordered print stays | builder | built (`feature/no-photo-info-card` 592716b) |
+| V2 | Real tracked hands: Meta's hand mesh following his fingers, no gloves | builder | built (`feature/tracked-hands` 3e94b77) |
+| V3 | Throw a held photo and it flies out and stays big at a distance to view; pinch-and-pull brings it back | builder + reviewer | built, review fixes in (`feature/throw-to-view` 592b2bb) |
+| V4 | Menu opens without the folder browser; it appears only on Choose folder | builder | built (`feature/menu-no-auto-folder` 4eef3c6); cause: constructor visibility never reached children |
+| V5 | Meta-style pointer: short fading ray + small cursor dot, no arrow | builder | built (`feature/meta-pointer` 5da0c73); uses the SDK's CursorMaterial |
+
+All five merge together on `test/viewing-all` (one line conflict, resolved) and the game target builds. Next: editor build + automation tests + play-session check (needs the editor closed), then PRs into `integration/2026-12-17`.
+
+Queued after the viewing PRs get a headset verdict:
+- Cabin assets: replace the low-quality props with real high-quality assets (Fab/Megascans or similar).
+- Cabin layout: armchair on the left side of the big window, angled to look outside, fire about 20-25° to the right of his view.
+## One system (branch `feature/one-system`, 2026-12-17)
+
+After the headset test of PRs #16-#20, Pawan asked for a fresh start: one input, one interaction layer and one viewer for every space, with code split by what it does. Design (approved by Pawan, 2026-12-17): docs/design/one-system/ARCHITECTURE.md; inventory: docs/design/one-system/INVENTORY.md. Each step below is its own branch and PR into `feature/one-system`. Move steps merge on green checks; behaviour steps wait for Pawan's headset verdict.
+
+| Step | What | Kind | Owner | Status |
+|---|---|---|---|---|
+| S1 | Hands visible (fix from the live probe) | behaviour | Conductor + Pawan | waiting for the probe |
+| S2 | Module skeleton: folders, READMEs, file moves, include-direction check (contract: docs/contracts/one-system-skeleton.md) | move | builder | merged (PR #21): editor build green, 54/54 tests, play check ok in all three spaces |
+| S3 | Input module (draft contract: docs/contracts/one-system-input.md; S3a controllers, S3b hands) | behaviour | builder | next |
+| S4 | Interaction module + interface + handler registry | behaviour | | |
+| S5 | Prints split out of the photo actor | move | | |
+| S6 | Viewer + viewing spots | behaviour | | |
+| S7 | Grab (fist/grip, print flat on the palm) | behaviour | | |
+| S8 | Photos out of the manager | move | | |
+| S9 | Gallery and Layout out of the manager | move | | |
+| S10 | Last of the manager; selection component deleted; App wiring | behaviour | | |

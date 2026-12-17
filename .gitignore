@@ -31,3 +31,7 @@ SetTextureParameterValue($ARGS)
 
 # Meta Interaction SDK v1.207.0 (~3 GB), copied from RayForge; not in git
 Plugins/MetaXRInteraction/
+
+# Play-session captures show personal photos: keep local only
+docs/design/overnight/renders/pie/
+docs/design/overnight/renders/albumroom/
