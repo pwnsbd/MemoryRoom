@@ -15,7 +15,7 @@
 // place < 0.15 m/s and > 35 cm from the head, pull-back 20 cm (or 0.8 m/s over 10 cm),
 // swipe >= 0.30 m/s and >= 7 cm within 300 ms, 0..6 cm above the page.
 
-#define MRHandTests_Flags (EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+#define MRHandTests_Flags (EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 namespace
 {
