@@ -107,8 +107,8 @@ After the headset test of PRs #16-#20, Pawan asked for a fresh start: one input,
 | Step | What | Kind | Owner | Status |
 |---|---|---|---|---|
 | S1 | Hands visible (fix from the live probe) | behaviour | Conductor + Pawan | waiting for the probe |
-| S2 | Module skeleton: folders, READMEs, file moves, include-direction check (contract: docs/contracts/one-system-skeleton.md) | move | builder | in progress |
-| S3 | Input module | behaviour | | |
+| S2 | Module skeleton: folders, READMEs, file moves, include-direction check (contract: docs/contracts/one-system-skeleton.md) | move | builder | PR #21; game build green, check script green; needs editor build + tests + play check (editor closed) |
+| S3 | Input module (draft contract: docs/contracts/one-system-input.md; S3a controllers, S3b hands) | behaviour | builder | after S2 merges |
 | S4 | Interaction module + interface + handler registry | behaviour | | |
 | S5 | Prints split out of the photo actor | move | | |
 | S6 | Viewer + viewing spots | behaviour | | |
