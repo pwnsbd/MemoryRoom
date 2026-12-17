@@ -31,7 +31,7 @@ Inputs: photo folder or Android album, controller or bare-hand pose, saved setti
 
 ## Perf budget
 
-Quest 3, 72 fps. No new per-frame work over 0.3 ms on the game thread per feature; no per-frame allocation in recognizers or layouts. Load flow logs one line per phase with milliseconds (`LogMemoryRoomLoadFlow`).
+Quest 3, 72 fps. No new per-frame work over 0.3 ms on the game thread per feature; no per-frame allocation in recognizers or layouts. Load flow logs one line per phase with milliseconds (`LogMemoryRoomFlow`).
 
 ## Out of scope tonight
 
