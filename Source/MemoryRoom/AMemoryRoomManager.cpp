@@ -4667,6 +4667,9 @@ void AMemoryRoomManager::LayoutVirtualizedGallery()
 			// Index and eligibility both feed the key, so a reassigned, placed or newly
 			// freed actor always forces a full pass.
 			LayoutKey = HashCombine(LayoutKey, GetTypeHash(Photo->IsExpanded() || Photo->IsPlacedInWorld() ? INDEX_NONE - 1 : Photo->GetAssignedPhotoIndex()));
+			// The actor itself too: a reload swaps in a fresh pool that gets the same indices as
+			// the old one, and those never-placed actors must not count as already laid out.
+			LayoutKey = HashCombine(LayoutKey, GetTypeHash(Photo->GetUniqueID()));
 		}
 	}
 	const bool bLayoutUnchanged = bHasVirtualLayoutKey && LayoutKey == LastVirtualLayoutKey;

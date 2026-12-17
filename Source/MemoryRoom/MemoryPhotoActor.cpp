@@ -477,6 +477,8 @@ namespace
 
 	// World time of the latest self-flip slot handed out (shared by every print).
 	double MRPhotoPrint_LastAutoFlipTime = -1.0;
+	// The world that slot time belongs to: a new play session restarts world time near zero.
+	TWeakObjectPtr<const UWorld> MRRevealFix_AutoFlipWorld;
 
 	bool MRPhotoPrint_IsEnabled()
 	{
@@ -912,6 +914,23 @@ struct FMemoryPhotoPrintMotionState
 		UpdateBackText(Actor);
 	}
 
+	// While the back faces the viewer the picture is not drawn, so it can never show around or
+	// through the paper. Called only where the faces swap (edge-on, or a snap), so nothing pops.
+	// Visual only: PhotoMesh keeps its collision, so hover and laser hits still land.
+	static void MRRevealFix_SyncPhotoMesh(AMemoryPhotoActor& Actor, const FMemoryPhotoPrintMotionState& State)
+	{
+		if (!Actor.PhotoMesh)
+		{
+			return;
+		}
+		const bool bDraw = !State.bBackShowing;
+		if (Actor.PhotoMesh->GetVisibleFlag() != bDraw)
+		{
+			// Not propagated: the hover halo under PhotoMesh keeps its own visibility.
+			Actor.PhotoMesh->SetVisibility(bDraw, false);
+		}
+	}
+
 	static FTransform HomeTarget(const AMemoryPhotoActor& Actor, const FMemoryPhotoPrintMotionState& State)
 	{
 		return State.bHomeSet ? Actor.PrintHome.HomeWorld : Actor.LayoutTransform;
@@ -1129,6 +1148,7 @@ struct FMemoryPhotoPrintMotionState
 			{
 				// Edge-on: the faces swap here, and a size change that waited behind the back lands now.
 				State.bBackShowing = !Step.bFrontVisible;
+				MRRevealFix_SyncPhotoMesh(Actor, State);
 				if (State.bLayoutPending)
 				{
 					LayoutPaper(Actor, true);
@@ -1148,6 +1168,7 @@ struct FMemoryPhotoPrintMotionState
 				const bool bUp = State.Flip.IsTargetFaceUp();
 				Actor.PrintFace = bUp ? EMemoryRoomPrintFace::Front : EMemoryRoomPrintFace::Back;
 				State.bBackShowing = !bUp;
+				MRRevealFix_SyncPhotoMesh(Actor, State);
 				if (bUp && State.bLayoutPending)
 				{
 					LayoutPaper(Actor, true);
@@ -1204,8 +1225,11 @@ struct FMemoryPhotoPrintMotionState
 		}
 		// Take the next free flip slot, at least 120 ms after the last one anywhere.
 		const double Time = GetNow(Actor);
-		if (MRPhotoPrint_LastAutoFlipTime > Time + 60.0 || MRPhotoPrint_LastAutoFlipTime < 0.0)
+		const UWorld* FlipWorld = Actor.GetWorld();
+		if (MRPhotoPrint_LastAutoFlipTime > Time + 60.0 || MRPhotoPrint_LastAutoFlipTime < 0.0
+			|| MRRevealFix_AutoFlipWorld.Get() != FlipWorld)
 		{
+			MRRevealFix_AutoFlipWorld = FlipWorld;
 			MRPhotoPrint_LastAutoFlipTime = Time - MRPhotoPrint_AutoFlipSpacingSeconds; // new world or first flip
 		}
 		const double Slot = FMath::Max(Time, MRPhotoPrint_LastAutoFlipTime + MRPhotoPrint_AutoFlipSpacingSeconds);
@@ -2626,6 +2650,7 @@ void AMemoryPhotoActor::SetPrintFace(EMemoryRoomPrintFace Face, bool bAnimate)
 		State->Flip.SetFace(bFaceUp);
 		PrintFace = Face;
 		State->bBackShowing = !bFaceUp;
+		FMemoryPhotoPrintMotionState::MRRevealFix_SyncPhotoMesh(*this, *State);
 		State->DisplayAngle = bFaceUp ? 0.0f : 180.0f;
 		if (bFaceUp && State->bLayoutPending)
 		{
