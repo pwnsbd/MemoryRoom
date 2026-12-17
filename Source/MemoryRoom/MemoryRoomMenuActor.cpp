@@ -538,6 +538,9 @@ void AMemoryRoomMenuActor::BeginPlay()
 	OpenProgress = 0.0f;
 	ApplyBoardScale();
 	SetActorHiddenInGame(true);
+	// The menu must be reachable without the wrist dial: Y or B on a controller (M on a
+	// keyboard) opens and closes it, so photos can be loaded even when the dial is not in view.
+	BindInput();
 	SetActorEnableCollision(false);
 
 	if (MemoryRoomManager)
@@ -1010,6 +1013,14 @@ void AMemoryRoomMenuActor::BindInput()
 
 void AMemoryRoomMenuActor::ToggleMenu()
 {
+	// One press must be one toggle. The pawn's Y-button action fires every frame while the
+	// button is held, and a button can reach this through more than one binding, so any request
+	// that follows another within a quarter second is the same press and is dropped.
+	const double Now = FPlatformTime::Seconds();
+	const bool bSamePress = Now - LastToggleRequestSeconds < 0.25;
+	LastToggleRequestSeconds = Now;
+	if (bSamePress) return;
+
 	bMenuOpen ? CloseMenu() : OpenMenu();
 }
 

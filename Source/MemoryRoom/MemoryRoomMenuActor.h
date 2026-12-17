@@ -430,6 +430,8 @@ private:
 	// 0 hidden, 1 fully open; eased toward bMenuOpen every tick.
 	float OpenProgress = 0.0f;
 	bool bMenuOpen = false;
+	// Wall-clock time of the last ToggleMenu request, used to fold a held button into one toggle.
+	double LastToggleRequestSeconds = -1.0;
 	bool bStyled = false;
 	bool bAttachedToController = false;
 	// True while the panel is up because of the wrist roll rather than a puck press, so a

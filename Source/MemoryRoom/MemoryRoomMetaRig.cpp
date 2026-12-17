@@ -9,11 +9,13 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
 #include "InputMappingContext.h"
+#include "IsdkFunctionLibrary.h"
 #include "MotionControllerComponent.h"
 #include "Rig/IsdkControllerRigComponent.h"
 #include "Rig/IsdkGrabInteractionRigComponent.h"
 #include "Rig/IsdkPokeInteractionRigComponent.h"
 #include "Rig/IsdkRayInteractionRigComponent.h"
+#include "StructTypesNonGenerated.h"
 #include "XRDeviceVisualizationComponent.h"
 
 namespace
@@ -54,6 +56,10 @@ void UMemoryRoomMetaRigComponent::BeginPlay()
 
 	LeftController = BuildSide(true);
 	RightController = BuildSide(false);
+
+	// The controllers appear as hands: the SDK draws its animated hand in place of the
+	// controller model, driven by the controller's buttons and triggers.
+	UIsdkFunctionLibrary::SetControllerHandBehavior(this, EControllerHandBehavior::HandsOnlyAnimated);
 
 	AnimationContext = LoadObject<UInputMappingContext>(nullptr, MetaRigAnimationContextPath);
 	if (!AnimationContext)
