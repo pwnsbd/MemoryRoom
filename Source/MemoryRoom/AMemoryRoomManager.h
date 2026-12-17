@@ -482,6 +482,20 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Memory Room|Photo Library")
 	FMemoryRoomPhotoCountChangedSignature OnPhotoCountChanged;
 
+	// Read-only views of the meadow spiral for decorations (AMeadowVineHelix). No behaviour.
+	FMemoryRoomSpiralSettings GetSpiralSettingsCopy() const { return MakeSpiralSettings(); }
+	// World point the spiral's local positions are relative to (centre + PhotoHeight).
+	FVector GetSpiralWorldOrigin() const { return GetHelixCenterLocation() + FVector(0.0f, 0.0f, PhotoHeight); }
+	// Path offset of the last photo's resting place; false when the gallery has no photos.
+	bool GetGalleryLastPathOffset(float& OutOffset) const
+	{
+		if (GalleryPathOffsets.Num() == 0) { return false; }
+		OutOffset = GalleryPathOffsets.Last();
+		return true;
+	}
+	// Height of one photo at scale 1, in cm.
+	float GetBasePhotoHeightCm() const { return GetEstimatedPhotoHeight(1.0f); }
+
 	UPROPERTY(BlueprintAssignable, Category = "Memory Room|Quality")
 	FMemoryRoomThumbnailQualityChangedSignature OnThumbnailQualityChanged;
 
