@@ -53,3 +53,11 @@ T0a shared types, T0b frozen headers + stubs, T1 load flow, T2a hand logic, T3 r
 - `GetMotionControllerData` does not exist in UE 5.9 (scout checked engine source before any builder wrote hand code).
 - Builder worktrees lack the git-ignored Meta plugin: robocopy it in; ~8.6 GB of build output per worktree.
 - 12 parallel Opus agents used 35% of a 5-hour window in 45 minutes.
+
+## Update ~01:30 (after first context compaction)
+- Merged into integration: t9 (manager load-flow hooks), t7 (print actor), t9b (layout switch `mr.Meadow.Layout` registered by manager, feedback call sites, hand component by class path, EndPlay). 43/43 tests pass at the t7 merge (editor target, headless).
+- Feedback: no theme asset exists on disk (themes are built at runtime), so the manager loads `/Game/Audio/Overnight/DT_MemoryRoomFeedback` by path. Table has 17 rows; PhotoLetGo, ScrollWhoosh, MenuHover, MenuPress, FolderLoaded, LoadCover have no row and fall back to theme cues. DefaultGame.ini now cooks the AlbumRoom map and /Game/Audio/Overnight.
+- In flight: T11 album book (overnight/t11), T2b hand glue (overnight/t2b, opus), T10 spaces + clothesline (overnight/t10), editor agent placing manager/anchors in AlbumRoom.
+- Still to do: T4b first-run actor; fire flicker; merge all; close editor, build editor target, tests; reopen, PIE checks; Lingo; push + PR (no merge); PLAN.md, lessons, budget line; morning report.
+- Editor tool notes: never call unreal-mcp list_toolsets (huge). Python: toolset `editor_toolset.toolsets.python_scripting.PythonScriptingTools`, tool `execute_python`, arg `{"script":{"language":"Python","content":...}}`, result = final expression.
+- Editor PID I started: 63440.
