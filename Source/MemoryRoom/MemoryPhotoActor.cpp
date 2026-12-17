@@ -2005,6 +2005,13 @@ void AMemoryPhotoActor::Collapse()
 	{
 		return;
 	}
+	// A photo at the viewing spot goes home through the throw path, which clears its state
+	// (and lands back here, flag cleared, when there is no print motion).
+	if (bThrownToView || bThrowFlying)
+	{
+		SendThrownHome();
+		return;
+	}
 
 	bHovered = false;
 	UpdateHoverFeedback();
@@ -2815,6 +2822,8 @@ void AMemoryPhotoActor::EndHeld(EMemoryRoomReleaseKind Kind, FVector VelocityCmS
 
 void AMemoryPhotoActor::StartReturnHome()
 {
+	// Going home by any path (album, collapse, cancel) ends viewing; a throw flight would fight the return.
+	ClearThrowViewState();
 	bTakenFromView = false;
 	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
 	if (!State)
@@ -2854,6 +2863,10 @@ void AMemoryPhotoActor::StartReturnHome()
 
 void AMemoryPhotoActor::StartSettle()
 {
+	if (!bThrowFlying)
+	{
+		ClearThrowViewState();
+	}
 	bTakenFromView = false;
 	FMemoryPhotoPrintMotionState* State = FMemoryPhotoPrintMotionState::Active(*this);
 	if (!State)
