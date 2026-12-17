@@ -125,8 +125,6 @@ AMemoryRoomManager::AMemoryRoomManager()
 	ScrollAcceleration = 4.0f;
 	ScrollFriction = 3.0f;
 	MaximumScrollSpeed = 12.0f;
-	bAutoBindThumbstickScrollInput = true;
-	ScrollInputAxisName = TEXT("MemoryRoomScroll");
 	bEnableHelixLayout = true;
 	bCenterHelixOnUser = true;
 	HelixRadius = 500.0f;
@@ -677,11 +675,6 @@ void AMemoryRoomManager::BeginPlay()
 	InitialScrollOffset = ScrollOffset;
 	TargetScrollOffset = ScrollOffset;
 	LastAppliedScrollOffset = ScrollOffset;
-	BindScrollInput();
-	if (bAllowFreeLocomotion)
-	{
-		BindLocomotionInput();
-	}
 	if (bAutoSpawnMemoryRoomMenu && GetWorld())
 	{
 		bool bHasMenu = false;
@@ -3431,26 +3424,6 @@ bool AMemoryRoomManager::LoadFirstDiscoveredPhoto()
 	return bLoaded;
 }
 
-void AMemoryRoomManager::BindScrollInput()
-{
-	if (!bAutoBindThumbstickScrollInput || ScrollInputAxisName.IsNone())
-	{
-		return;
-	}
-
-	if (UWorld* World = GetWorld())
-	{
-		if (APlayerController* PlayerController = World->GetFirstPlayerController())
-		{
-			EnableInput(PlayerController);
-			if (InputComponent)
-			{
-				InputComponent->BindAxis(ScrollInputAxisName, this, &AMemoryRoomManager::AddScrollInput);
-			}
-		}
-	}
-}
-
 void AMemoryRoomManager::ToggleFloat()
 {
 	bFloatEnabled = !bFloatEnabled;
@@ -3479,30 +3452,6 @@ void AMemoryRoomManager::ToggleFloat()
 
 	UE_LOG(LogMemoryRoom, Warning, TEXT("%s float %s."), *GetName(), bFloatEnabled ? TEXT("ON") : TEXT("OFF"));
 }
-
-void AMemoryRoomManager::BindLocomotionInput()
-{
-	UWorld* World = GetWorld();
-	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
-	if (!PC)
-	{
-		return;
-	}
-	EnableInput(PC);
-	if (!InputComponent)
-	{
-		return;
-	}
-	// Same mechanism as BindScrollInput. Bound delegates DO fire for OpenXR controllers even
-	// though polling the raw key state (GetInputAnalogKeyState/IsInputKeyDown) does not.
-	InputComponent->BindAxis(TEXT("MemoryRoomMoveX"), this, &AMemoryRoomManager::AddMoveXInput);
-	InputComponent->BindAxis(TEXT("MemoryRoomMoveY"), this, &AMemoryRoomManager::AddMoveYInput);
-	InputComponent->BindAction(TEXT("MemoryRoomToggleFloat"), IE_Pressed, this, &AMemoryRoomManager::ToggleFloat);
-	UE_LOG(LogMemoryRoom, Warning, TEXT("%s locomotion input bound."), *GetName());
-}
-
-void AMemoryRoomManager::AddMoveXInput(float Value) { LocoInputX = Value; }
-void AMemoryRoomManager::AddMoveYInput(float Value) { LocoInputY = Value; }
 
 void AMemoryRoomManager::SetLocomotionMoveInput(FVector2D Value)
 {

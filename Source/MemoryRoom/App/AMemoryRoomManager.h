@@ -568,12 +568,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Scrolling", meta = (ClampMin = "0.0", UIMin = "0.0"))
 	float MaximumScrollSpeed;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Scrolling")
-	bool bAutoBindThumbstickScrollInput;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Memory Room|Scrolling")
-	FName ScrollInputAxisName;
-
 	// --- Free locomotion ---
 	// Left thumbstick moves the player through the room; the gallery stays put (its centre
 	// locks to this manager's location). The Float setting / the left X button switch to
@@ -980,10 +974,6 @@ private:
 
 	void LoadPhotoAspectRatiosFromHeaders();
 	FTransform BuildPhotoTransform(int32 PhotoIndex) const;
-	void BindScrollInput();
-	void BindLocomotionInput();
-	void AddMoveXInput(float Value);
-	void AddMoveYInput(float Value);
 	void TickLocomotion(float DeltaSeconds);
 	void TickTurn(float DeltaSeconds);
 

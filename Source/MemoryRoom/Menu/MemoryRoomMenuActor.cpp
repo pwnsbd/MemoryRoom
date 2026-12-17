@@ -621,9 +621,6 @@ void AMemoryRoomMenuActor::BeginPlay()
 	FolderProgress = 0.0f;
 	ApplyFolderWindowScale();
 	SetFolderBrowserVisible(false);
-	// The menu must be reachable without the wrist dial: Y or B on a controller (M on a
-	// keyboard) opens and closes it, so photos can be loaded even when the dial is not in view.
-	BindInput();
 	SetActorEnableCollision(false);
 
 	if (MemoryRoomManager)
@@ -1088,26 +1085,10 @@ void AMemoryRoomMenuActor::Tick(float DeltaSeconds)
 	TickFolderWindow(DeltaSeconds);
 }
 
-void AMemoryRoomMenuActor::BindInput()
-{
-	if (ToggleMenuInputActionName.IsNone() || !GetWorld()) return;
-	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
-	{
-		EnableInput(PC);
-		if (InputComponent) InputComponent->BindAction(ToggleMenuInputActionName, IE_Pressed, this, &AMemoryRoomMenuActor::ToggleMenu);
-	}
-}
-
 void AMemoryRoomMenuActor::ToggleMenu()
 {
-	// One press must be one toggle. The pawn's Y-button action fires every frame while the
-	// button is held, and a button can reach this through more than one binding, so any request
-	// that follows another within a quarter second is the same press and is dropped.
-	const double Now = FPlatformTime::Seconds();
-	const bool bSamePress = Now - LastToggleRequestSeconds < 0.25;
-	LastToggleRequestSeconds = Now;
-	if (bSamePress) return;
-
+	// The Y button reaches this through UMemoryRoomInputComponent::OnMenu, already folded to one
+	// call per press; the wrist puck and dial debounce their own presses.
 	bMenuOpen ? CloseMenu() : OpenMenu();
 }
 
