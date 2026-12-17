@@ -405,6 +405,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Memory Room|Space")
 	EMemoryRoomSpace GetActiveSpace() const { return ActiveSpace; }
 
+	// --- Album Room: the album book is the only placer of prints there ---
+	// The print showing this photo, taking a free pooled actor if none does; its texture is requested. Null when the pool is spent.
+	AMemoryPhotoActor* GetAlbumPrintForPhoto(int32 PhotoIndex);
+	// The photos the book keeps loaded (open spread first, then its neighbours); the layout pass hides and releases the rest.
+	void SetAlbumWantedPhotos(AActor* Book, const TArray<int32>& PhotoIndices);
+	// How many photos the album lays out.
+	int32 GetAlbumPhotoCount() const;
+	// True while in the Album Room with a book placing prints: the layout pass leaves prints alone.
+	bool IsAlbumBookPlacing() const;
+
 	// TEST HELPER ONLY: loads the first discovered image into one photo actor for diagnostics.
 	// Not used by the full gallery build path.
 	UFUNCTION(BlueprintCallable, Category = "Memory Room|Photo Folder|Diagnostics")
@@ -1249,6 +1259,12 @@ private:
 	// Keeps the layout pass running after scrolling stops, until every visible photo has
 	// its texture; otherwise the queue would stall the moment the player let go.
 	bool bHasPendingPhotoTextures = false;
+	// Album Room: the book that places prints, and the photos it wants loaded.
+	TWeakObjectPtr<AActor> AlbumBookOwner;
+	TArray<int32> AlbumWantedPhotos;
+	TSet<int32> AlbumWantedSet;
+	// Album Room layout pass: requests textures for wanted prints, hides and releases the rest.
+	void LayoutAlbumPrints();
 	double LastLayoutDiagnosticSeconds = -10.0;
 	// Hash of everything LayoutVirtualizedGallery's per-photo transform/viewing state depends
 	// on. While it is unchanged, photos already at rest in their slot are not re-laid-out.
