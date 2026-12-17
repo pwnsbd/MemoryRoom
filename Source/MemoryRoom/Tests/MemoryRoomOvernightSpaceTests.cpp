@@ -48,7 +48,7 @@ namespace
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMemoryRoomOvernightSpaceHoldDarkWatchdogTest, "MemoryRoom.Overnight.Space.HoldDarkWatchdog",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMemoryRoomOvernightSpaceHoldDarkWatchdogTest::RunTest(const FString& Parameters)
 {
@@ -109,7 +109,7 @@ bool FMemoryRoomOvernightSpaceHoldDarkWatchdogTest::RunTest(const FString& Param
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMemoryRoomOvernightSpaceSavedAlbumRoomFallsBackWhenMissingTest, "MemoryRoom.Overnight.Space.SavedAlbumRoomFallsBackWhenMissing",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMemoryRoomOvernightSpaceSavedAlbumRoomFallsBackWhenMissingTest::RunTest(const FString& Parameters)
 {
@@ -184,7 +184,7 @@ bool FMemoryRoomOvernightSpaceSavedAlbumRoomFallsBackWhenMissingTest::RunTest(co
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMemoryRoomOvernightSpaceArriveDarkTest, "MemoryRoom.Overnight.Space.ArriveDark",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FMemoryRoomOvernightSpaceArriveDarkTest::RunTest(const FString& Parameters)
 {
