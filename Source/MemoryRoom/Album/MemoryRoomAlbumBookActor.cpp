@@ -599,8 +599,9 @@ void AMemoryRoomAlbumBookActor::HandlePhotoReleased(AMemoryPhotoActor* Photo, EM
 		return;
 	}
 
-	// A throw or a still release may leave the print in the air only while its switch is on.
-	const bool bStaysInAir = (Kind == EMemoryRoomReleaseKind::ThrowEnlarge && MRAlbumBook_CVarOn(TEXT("mr.Hands.Throw"), false))
+	// A throw or a still release may leave the print in the air only while its switch is on. A thrown print
+	// waits at its viewing spot (V3); a gentle release after re-grabbing it comes here as LetGo and goes home.
+	const bool bStaysInAir = (Kind == EMemoryRoomReleaseKind::ThrowEnlarge && Photo->IsThrownToView() && MRAlbumBook_CVarOn(TEXT("mr.Hands.Throw"), true))
 		|| (Kind == EMemoryRoomReleaseKind::PlaceInSpace && MRAlbumBook_CVarOn(TEXT("mr.Hands.PlaceInSpace"), false));
 	if (bStaysInAir)
 	{

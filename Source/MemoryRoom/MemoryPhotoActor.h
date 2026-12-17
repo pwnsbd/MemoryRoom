@@ -242,6 +242,14 @@ public:
 	// The soft overshoot settle where the print now is (placed in space, or arrived home).
 	void StartSettle();
 
+	// Throw to view (image-viewing.md V3): fly from here to 250 cm from the head along the throw, upright,
+	// facing the head, 110 cm wide, and stay there (Enlarged) until grabbed again. A second thrown photo
+	// sends this one home. False (nothing changes) when there is no camera to throw toward.
+	bool ThrowToView(const FVector& ReleaseVelocityCmS);
+	// Grabbed again: stop the flight and come back to the size it was thrown at. No-op when not thrown.
+	void CancelThrowView();
+	bool IsThrownToView() const { return bThrownToView; }
+
 	// Clothesline: pivot on the top edge and sway, scaled by SwayScale; never more than HangSwayMaxDegrees.
 	void SetHangPivot(bool bHanging, float SwayScale);
 
@@ -666,4 +674,15 @@ private:
 	bool bPrintHanging = false;
 	float PrintSwayScale = 0.0f;
 	TPimplPtr<FMemoryPhotoPrintMotionState> PrintMotion;
+
+	// --- Throw to view (V3) ---
+	void StepThrowFlight(float DeltaTime);
+	void SendThrownHome();
+	bool bThrownToView = false;
+	bool bThrowFlying = false;
+	float ThrowFlightElapsed = 0.0f;
+	FTransform ThrowFlightStart = FTransform::Identity;
+	FTransform ThrowFlightTarget = FTransform::Identity;
+	FVector ThrowFlightVelocityCmS = FVector::ZeroVector;
+	FVector ThrowRestoreScale = FVector::OneVector;
 };

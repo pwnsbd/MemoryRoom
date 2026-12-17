@@ -158,6 +158,8 @@ struct FMemoryRoomSelectionOvernightState
 			}
 		}
 
+		// A photo thrown to view comes back to its thrown size before it goes into the hand.
+		Hovered->CancelThrowView();
 		C.ResetExpandedPhotoZoom(FTransform::Identity);
 		// Marked expanded BEFORE it is held (never after): the gallery layout pass then leaves it alone and
 		// loads its full-size image, as for a controller grab. BeginHeld stops the expand animation at once.
@@ -421,6 +423,10 @@ void UMemoryRoomSelectionComponent::TickComponent(float DeltaTime, ELevelTick Ti
 
 		USceneComponent* PrimaryPointer = (PrimaryGrabHand == EMemoryRoomHand::Left) ? LeftPointer : RightPointer;
 		USceneComponent* SecondaryPointer = (PrimaryGrabHand == EMemoryRoomHand::Left) ? RightPointer : LeftPointer;
+		if (PrimaryPointer && OvernightState.IsValid())
+		{
+			OvernightState->GrabHistory.Add(FMemoryRoomSelectionOvernightState::Now(*this), PrimaryPointer->GetComponentLocation());
+		}
 		UpdatePinchZoom(DeltaTime, PrimaryPointer, bSecondaryGrabHandHeld ? SecondaryPointer : nullptr);
 
 		// Both hands' beams stay hidden while anything is held, whichever hand(s) are involved.
@@ -777,6 +783,8 @@ void UMemoryRoomSelectionComponent::GrabHoveredPhoto(EMemoryRoomHand Hand)
 	// A grabbed photo's transform (position and scale both) is rebuilt every tick from the
 	// live hand pose (see TickComponent), so unlike a plain expand there is no fixed base
 	// transform for zoom to reuse - the FTransform passed here is never read once grabbed.
+	// A photo thrown to view comes back to its thrown size before the grab transform is built.
+	Hovered->CancelThrowView();
 	ResetExpandedPhotoZoom(FTransform::Identity);
 	// A fresh grab off the wall shrinks to the usual hand-held size; re-grabbing a photo that
 	// is already placed keeps it at whatever size it is currently showing instead of shrinking
@@ -790,6 +798,12 @@ void UMemoryRoomSelectionComponent::GrabHoveredPhoto(EMemoryRoomHand Hand)
 	ExpandedPhoto = Hovered;
 	PrimaryGrabHand = Hand;
 	bSecondaryGrabHandHeld = false;
+	{
+		// Controller motion history for the throw-to-view release (V3).
+		FMemoryRoomSelectionOvernightState& S = FMemoryRoomSelectionOvernightState::Get(*this);
+		S.GrabStartTime = FMemoryRoomSelectionOvernightState::Now(*this);
+		S.GrabHistory.Reset();
+	}
 	if (AMemoryRoomManager* Manager = ResolveMemoryRoomManager())
 	{
 		Manager->NotifyPhotoGrabbed(Hovered->GetActorLocation());
@@ -846,6 +860,41 @@ void UMemoryRoomSelectionComponent::ReleaseGrabbedPhoto(EMemoryRoomHand Hand)
 		// Pulling the trigger while still holding sends it back without placing it instead -
 		// see ActivateHoveredPhoto.
 		USceneComponent* Pointer = (Hand == EMemoryRoomHand::Left) ? ResolveLeftPointerComponent() : ResolvePointerComponent();
+
+		// Throw to view (V3): a fast release away from the head flies it out to the viewing spot instead.
+		if (Pointer && OvernightState.IsValid() && MRSelB_CVarOn(TEXT("mr.Hands.Throw")))
+		{
+			FMemoryRoomSelectionOvernightState& S = *OvernightState;
+			FMRReleaseInput Input;
+			Input.History = &S.GrabHistory;
+			Input.HeldSeconds = static_cast<float>(FMemoryRoomSelectionOvernightState::Now(*this) - S.GrabStartTime);
+			Input.ReleaseLocation = Pointer->GetComponentLocation();
+			Input.HeadLocation = Input.ReleaseLocation;
+			if (const UCameraComponent* Camera = ResolveCameraComponent())
+			{
+				Input.HeadLocation = Camera->GetComponentLocation();
+			}
+			S.Classifier.Config.bThrowEnabled = true;
+			S.Classifier.Config.bPlaceInSpaceEnabled = false;
+			const FMRReleaseResult Result = S.Classifier.Classify(Input);
+			S.GrabHistory.Reset();
+			if (Result.Kind == EMemoryRoomReleaseKind::ThrowEnlarge && Grabbed->ThrowToView(Result.VelocityCmS))
+			{
+				if (ExpandedPhoto.Get() == Grabbed)
+				{
+					ExpandedPhoto.Reset();
+				}
+				GrabbedPhoto.Reset();
+				bSecondaryGrabHandHeld = false;
+				OnPhotoReleased.Broadcast(Grabbed, EMemoryRoomReleaseKind::ThrowEnlarge, Hand);
+				if (bDebugSelectionLog)
+				{
+					UE_LOG(LogMemoryRoom, Log, TEXT("MemoryRoom selection: photo thrown to view %s (%.0f cm/s)"), *GetNameSafe(Grabbed), Result.SpeedCmS);
+				}
+				return;
+			}
+		}
+
 		const FTransform PlaceTransform = BuildGrabTransform(Grabbed, Pointer, Hand);
 		if (AMemoryRoomManager* Manager = ResolveMemoryRoomManager())
 		{
@@ -2024,6 +2073,11 @@ void UMemoryRoomSelectionComponent::ReleaseGrabbedPhotoAs(EMemoryRoomHand Hand, 
 
 	// LetGo/Auto: grace, then home. PullBack/Cancel: home at once. PlaceInSpace: stays and settles.
 	Grabbed->EndHeld(Kind, VelocityCmS);
+	if (Kind == EMemoryRoomReleaseKind::ThrowEnlarge && !Grabbed->IsThrownToView())
+	{
+		// No camera to throw toward: EndHeld let it go, so listeners (the album) see a let-go.
+		Kind = EMemoryRoomReleaseKind::LetGo;
+	}
 	OnPhotoReleased.Broadcast(Grabbed, Kind, Hand);
 
 	if (bDebugSelectionLog)

@@ -24,8 +24,8 @@ static TAutoConsoleVariable<int32> CVarMRHandIn_Enabled(
 	ECVF_Default);
 
 static TAutoConsoleVariable<int32> CVarMRHandIn_Throw(
-	TEXT("mr.Hands.Throw"), 0,
-	TEXT("A flick up on release throws the print to enlarge it (0 off until tuned in the headset)."),
+	TEXT("mr.Hands.Throw"), 1,
+	TEXT("A fast release away from the head throws the print to a viewing spot 250 cm away (1, image-viewing.md V3). 0: releases behave as before."),
 	ECVF_Default);
 
 static TAutoConsoleVariable<int32> CVarMRHandIn_PageSwipe(
