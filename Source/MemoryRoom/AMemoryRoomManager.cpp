@@ -39,6 +39,7 @@
 #include "Space/MemoryRoomSpaceSubsystem.h"
 #include "Space/MemoryRoomTravelSubsystem.h"
 #include "Feedback/MemoryRoomFeedbackSubsystem.h"
+#include "Menu/MemoryRoomMenuTableActor.h"
 #include "Core/MemoryRoomClotheslineLayout.h"
 #include "Space/MemoryRoomClotheslineActor.h"
 #include "HAL/IConsoleManager.h"
@@ -608,6 +609,12 @@ AMemoryRoomManager::FPhotoViewingState AMemoryRoomManager::BuildPhotoViewingStat
 void AMemoryRoomManager::ToggleMemoryRoomMenu()
 {
 	if (!GetWorld())
+	{
+		return;
+	}
+
+	// mr.Menu.Table 1: the toggle shows the menu table instead of the panel.
+	if (UMemoryRoomMenuTableSubsystem::TryToggleTable(this))
 	{
 		return;
 	}
