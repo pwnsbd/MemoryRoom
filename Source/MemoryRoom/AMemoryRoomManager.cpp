@@ -39,6 +39,7 @@
 #include "Space/MemoryRoomTravelSubsystem.h"
 #include "Feedback/MemoryRoomFeedbackSubsystem.h"
 #include "Core/MemoryRoomClotheslineLayout.h"
+#include "Space/MemoryRoomClotheslineActor.h"
 #include "HAL/IConsoleManager.h"
 
 // mr.Meadow.Layout: 0 = vine spiral (default), 1 = clothesline in the Meadow (T9 owns the switch).
@@ -686,7 +687,9 @@ void AMemoryRoomManager::BeginPlay()
 		}
 	}
 
-	if (bAutoSpawnSkyDome)
+	// The Album Room map is its own room: sky, dust and ground are Meadow-only.
+	const bool bStartsInAlbumRoom = FMemoryRoomManagerOvernightSpaces::StartsInAlbumRoom(*this);
+	if (bAutoSpawnSkyDome && !bStartsInAlbumRoom)
 	{
 		AMemoryRoomSkyDomeActor::FindOrSpawn(GetWorld(), SkyDomeActorClass);
 	}
@@ -701,20 +704,24 @@ void AMemoryRoomManager::BeginPlay()
 	{
 		It->Destroy();
 	}
-	if (bAutoSpawnDust)
+	if (bAutoSpawnDust && !bStartsInAlbumRoom)
 	{
 		AMemoryRoomDustActor::FindOrSpawn(GetWorld(), DustActorClass);
 	}
 	// Redone: dresses the level's own existing floor (found by tracing down, same as
 	// SnapPlayerPawnToFloor) instead of spawning a competing ground mesh at a guessed height.
-	if (bAutoSpawnGround)
+	if (bAutoSpawnGround && !bStartsInAlbumRoom)
 	{
 		AMemoryRoomGroundActor::FindOrSpawn(GetWorld(), GroundActorClass);
 	}
 
 	// Anchor the player to the room centre BEFORE anything lays out around them - the photo
 	// spiral centres on the player, so the player has to be in the right place first.
-	SnapPlayerPawnToFloor();
+	// (Not in the Album Room: the seat anchor places the player there.)
+	if (!bStartsInAlbumRoom)
+	{
+		SnapPlayerPawnToFloor();
+	}
 
 	// Open in the space Memory Room was left in (meadow or hallway), with no fade.
 	SetUpSpaces();
@@ -985,7 +992,9 @@ void AMemoryRoomManager::Tick(float DeltaTime)
 
 	const bool bHallwayNeedsLayout = bInHallway && bHallwayLayoutDirty;
 	bHallwayLayoutDirty = false;
-	if (!bScrollOffsetUnchanged || bHallwayNeedsLayout || bHasExpandedPhoto || bIsLoadingGallery || bFocusSettling || FocusBlend > 0.002f || bHasPendingPhotoTextures)
+	// The clothesline switch (mr.Meadow.Layout) needs one layout pass to take effect.
+	const bool bClotheslineModeChanged = FMemoryRoomManagerOvernightSpaces::ConsumeLayoutModeChange(*this);
+	if (bClotheslineModeChanged || !bScrollOffsetUnchanged || bHallwayNeedsLayout || bHasExpandedPhoto || bIsLoadingGallery || bFocusSettling || FocusBlend > 0.002f || bHasPendingPhotoTextures)
 	{
 		LayoutSpawnedPhotos();
 	}
@@ -4397,6 +4406,9 @@ void AMemoryRoomManager::LayoutVirtualizedGallery()
 	{
 		RebuildHallwayLayout();
 	}
+	// Meadow clothesline (mr.Meadow.Layout 1): builds the layout and the posts and ropes, or removes them.
+	const bool bCloth = !bHallway && FMemoryRoomManagerOvernightSpaces::PrepareClothesline(*this, TotalPhotos);
+	const float ClothScroll = bCloth ? FMemoryRoomManagerOvernightSpaces::GetClothesScroll(*this) : 0.0f;
 
 	const float BottomEdge = -FMath::Max(static_cast<float>(GalleryBottomMargin), 0.0f);
 	const float TopEdge = FMath::Max(static_cast<float>(GalleryWindowCount), 4.0f);
@@ -4408,6 +4420,10 @@ void AMemoryRoomManager::LayoutVirtualizedGallery()
 	if (bHallway)
 	{
 		HallwayLayout.GetVisibleRange(HallwayScrollCm, FirstVisible, LastVisible);
+	}
+	else if (bCloth)
+	{
+		FMemoryRoomManagerOvernightSpaces::GetClothesVisibleRange(*this, ClothScroll, FirstVisible, LastVisible);
 	}
 	FirstVisible = FMath::Clamp(FirstVisible, 0, TotalPhotos - 1);
 	LastVisible = FMath::Clamp(LastVisible, 0, TotalPhotos - 1);
@@ -4540,7 +4556,11 @@ void AMemoryRoomManager::LayoutVirtualizedGallery()
 		{
 			HallwayLayout.EvaluateSlot(Index, HallwayScrollCm, HallwaySlot);
 		}
-		const FPhotoViewingState ViewingState = bHallway ? MakeViewingState(HallwaySlot) : BuildVirtualizedViewingState(PathIndex);
+		else if (bCloth)
+		{
+			FMemoryRoomManagerOvernightSpaces::EvaluateClothes(*this, Index, ClothScroll, HallwaySlot);
+		}
+		const FPhotoViewingState ViewingState = (bHallway || bCloth) ? MakeViewingState(HallwaySlot) : BuildVirtualizedViewingState(PathIndex);
 
 		if (bLayoutUnchanged && Photo->IsLayoutAtRest())
 		{
@@ -4550,10 +4570,14 @@ void AMemoryRoomManager::LayoutVirtualizedGallery()
 		}
 		else
 		{
-			const float BaseScale = bHallway ? FMath::Max(HallwayPhotoScale, 0.05f) : GetDeterministicPhotoScale(Index);
-			FTransform PhotoTransform = bHallway ? BuildHallwayPhotoTransform(HallwaySlot) : BuildVirtualizedPhotoTransform(Index, PathOffset + ScrollOffset);
+			const float BaseScale = bHallway ? FMath::Max(HallwayPhotoScale, 0.05f) : bCloth ? FMemoryRoomManagerOvernightSpaces::GetClothesBaseScale(*this, Index) : GetDeterministicPhotoScale(Index);
+			FTransform PhotoTransform = bHallway ? BuildHallwayPhotoTransform(HallwaySlot) : bCloth ? FMemoryRoomManagerOvernightSpaces::MakeClothesTransform(*this, HallwaySlot) : BuildVirtualizedPhotoTransform(Index, PathOffset + ScrollOffset);
 			PhotoTransform.SetScale3D(FVector(BaseScale * ViewingState.ScaleMultiplier));
-			Photo->SetLayoutTransform(PhotoTransform, bHallway ? HallwayScrollCm : ScrollOffset);
+			Photo->SetLayoutTransform(PhotoTransform, bHallway ? HallwayScrollCm : bCloth ? ClothScroll : ScrollOffset);
+			if (bCloth)
+			{
+				FMemoryRoomManagerOvernightSpaces::ApplyClothesPrint(*this, Photo, Index, PhotoTransform);
+			}
 
 			ApplyOrQueueGalleryThumbnail(Photo, Index, ActiveDecodes);
 			Photo->ApplyViewingWindowState(ViewingState.Opacity * FocusOpacityScale, ViewingState.ScaleMultiplier, ViewingState.bInteractive, ViewingState.BlurAmount);
@@ -4999,11 +5023,6 @@ IMemoryRoomLayout* AMemoryRoomManager::GetInterfaceLayout()
 		// AlbumRoom has its own map and layout object (T11).
 		return nullptr;
 	}
-}
-
-void AMemoryRoomManager::SetPhotoHome(AMemoryPhotoActor* Photo, int32 PhotoIndex, const FTransform& HomeWorld, int32 AlbumSpread)
-{
-	// T9 fills this
 }
 
 void AMemoryRoomManager::PlayFeedbackOrThemeCue(EMemoryRoomFeedback Event, const FVector& Location, USoundBase* ThemeCue, float VolumeScale) const
