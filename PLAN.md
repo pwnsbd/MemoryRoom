@@ -69,3 +69,16 @@ Contract: docs/contracts/meadow-map.md, section "Time-of-day views".
 | T3 Morning and Day scenarios | Conductor (MCP) | Content/Maps/Meadow_Morning, Meadow_Day | baked, rendered |
 | T4 Night: stars + campfire | Conductor (MCP) | Content/Maps/Meadow_Night, Meadow_Sky | baked, rendered |
 | T5 Rebuild editor, place director, check all four | Conductor | Meadow.umap | ForcedView shows each view in PIE |
+
+## Overnight spatial build (branch `integration/2026-12-17`, 2026-12-17)
+
+Contract: docs/contracts/overnight-spatial.md. Spec and task table: docs/design/overnight/architecture.md section 6 (T0a–T13, M1). Builder branches are named `overnight/<task>` and merge into `integration/2026-12-17`; that branch reaches `main` by one PR after Pawan's headset verdict.
+
+| Wave | Tasks | Owner | Status |
+|---|---|---|---|
+| design | artist, interaction, sound, architecture proposals + table talk | 4 design agents | done |
+| assets | 52+ synthesised sounds (`SourceAudio/Overnight`), props in Blender (`SourceArt/Overnight`) | sound agent, prop artist | sounds done; props running |
+| 0 | T0a shared types, T0b header declarations | builder | next |
+| 1 | T1 load flow, T2a hand logic, T3 glass, T4 feedback, T5 album layout, T6 clothesline layout, T7 print, T8 space travel, M1 AlbumRoom map | builders + editor agent | waiting on wave 0 |
+| 2 | T2b hand glue, T9 manager hooks, T10 spaces + clothesline actor, T11 album book, T12 menu table | builders | waiting on wave 1 |
+| 3 | T13 integrate, all tests, play-session checks, renders | Conductor + verifier | — |
