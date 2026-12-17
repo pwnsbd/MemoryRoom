@@ -99,6 +99,15 @@ constexpr int32 GlassMenu_PathMaxChars = 34;
 constexpr float GlassMenu_PendingSeconds = 4.0f;  // "looking for folders" before "none found"
 constexpr float GlassMenu_FolderStartScale = 0.85f;
 
+// Body opacity of every glass panel. Tunable in the headset: the panels are repainted the next
+// time the menu opens after it changes. 0.88 default (0.92 suits a bright meadow).
+static TAutoConsoleVariable<float> CVarMRMenuT3_GlassAlpha(
+	TEXT("mr.Menu.GlassAlpha"), 0.88f,
+	TEXT("Opacity of the glass menu body (0.3 - 1.0). Higher reads better over bright scenes."),
+	ECVF_Default);
+float GlassMenu_PaintedAlpha = -1.0f;
+float GlassMenu_CurrentBodyAlpha() { return FMath::Clamp(CVarMRMenuT3_GlassAlpha.GetValueOnGameThread(), 0.3f, 1.0f); }
+
 float EaseOutCubic(float T)
 {
 	const float Clamped = FMath::Clamp(T, 0.0f, 1.0f);
@@ -143,6 +152,11 @@ AMemoryRoomMenuActor::AMemoryRoomMenuActor()
 	PrimaryActorTick.bCanEverTick = true;
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
+	// Text colours for the dark smoke glass (contrast notes in RebuildStyleMaterials). The
+	// header's old defaults were tuned for a see-through panel; these are lighter / creamier.
+	DimLabelColor = FColor(236, 228, 216);
+	ValueColor = FColor(255, 240, 210);
+	HighlightColor = FColor(255, 246, 234);
 	BuildBoard();
 	ApplyBoardScale();
 	SetActorHiddenInGame(true);
@@ -1028,6 +1042,11 @@ void AMemoryRoomMenuActor::OpenMenu()
 {
 	ResolveManager();
 	PositionMenuInFrontOfView();
+	// mr.Menu.GlassAlpha changed since the last paint: repaint so it can be tuned live.
+	if (bStyled && !FMath::IsNearlyEqual(GlassMenu_PaintedAlpha, GlassMenu_CurrentBodyAlpha(), 0.001f))
+	{
+		RebuildStyleMaterials();
+	}
 
 	bMenuOpen = true;
 	// Visible at once; TickOpenAnimation grows it in from ~82%.
@@ -1182,7 +1201,8 @@ void AMemoryRoomMenuActor::PressRow(FMemoryRoomMenuRow& Row, bool bIsPlus)
 		break;
 	case EMemoryRoomMenuAction::ReloadPhotos:
 		StatusMessage = TEXT("Refreshing photos...");
-		if (MemoryRoomManager) MemoryRoomManager->ReloadPhotoLibrary();
+		// Behind the load flow's cover (T9 fills the body; until then it reloads directly).
+		if (MemoryRoomManager) MemoryRoomManager->BeginCoveredReload(EMemoryRoomLoadReason::Folder);
 		break;
 	case EMemoryRoomMenuAction::ChoosePhotoSource:
 		ToggleFolderBrowser();
@@ -1578,14 +1598,26 @@ void AMemoryRoomMenuActor::RebuildStyleMaterials()
 	// #3A2C20 at 0.6. Rim light #FFE6C8 blended over the body colour (the rim texel's alpha stays
 	// opaque enough that the edge reads as a lit line, not a hole). Highlight: amber (#F2B866)
 	// body 0.45, rim 0.9. Painted once here, never per frame.
+	//
+	// Rev 4 (overnight T3, "really see-through, hard to see"): every body is now 0.88 opaque
+	// (mr.Menu.GlassAlpha; was 0.75 panels / 0.60 chips / 0.45 hover). Panel #1E1A17, chip
+	// #2A2119, hover a dark amber #4E3212 with a bright amber rim (the old light amber body
+	// could not carry light text). WCAG contrast of the light text over body*0.88 + scene*0.12
+	// (scene luminance 0.5, a bright meadow): panel + title #FFF6EA 8.2:1, dim #ECE4D8 7.0:1;
+	// chip + label 7.9:1, value #FFF0D2 7.3:1; hover + #FFF6EA 6.8:1. Over a pure white scene
+	// the same text is 4.6 - 5.5:1: raise mr.Menu.GlassAlpha to 0.92 there (panel 7.0:1).
+	// Hover stays distinct: its body is ~4x brighter and warmer than the chip, plus a 2.5 px rim.
 	using MemoryRoomUI::FGlassPanelSpec;
-	const FLinearColor SmokePanelTint = FLinearColor::FromSRGBColor(FColor(0x28, 0x1E, 0x16));
-	const FLinearColor SmokeChipTint = FLinearColor::FromSRGBColor(FColor(0x3A, 0x2C, 0x20));
+	const float GlassBodyAlpha = GlassMenu_CurrentBodyAlpha();
+	GlassMenu_PaintedAlpha = GlassBodyAlpha;
+	const FLinearColor SmokePanelTint = FLinearColor::FromSRGBColor(FColor(0x1E, 0x1A, 0x17));
+	const FLinearColor SmokeChipTint = FLinearColor::FromSRGBColor(FColor(0x2A, 0x21, 0x19));
+	const FLinearColor SmokeHotTint = FLinearColor::FromSRGBColor(FColor(0x4E, 0x32, 0x12));
 	const FLinearColor SmokeRimLight = FLinearColor::FromSRGBColor(FColor(0xFF, 0xE6, 0xC8));
 	const FLinearColor SmokeAmber = FLinearColor::FromSRGBColor(FColor(0xF2, 0xB8, 0x66));
-	auto Panel = [SmokePanelTint, SmokeRimLight](float W, float H) { FGlassPanelSpec S; S.WidthCm = W; S.HeightCm = H; S.Tint = SmokePanelTint; S.RimTint = FMath::Lerp(SmokePanelTint, SmokeRimLight, 0.35f); S.BodyAlpha = 0.75f; S.RimAlpha = 0.88f; S.RimPixels = 1.5f; S.SheenAlpha = 0.05f; return S; };
-	auto Chip = [SmokeChipTint, SmokeRimLight](float W, float H) { FGlassPanelSpec S; S.WidthCm = W; S.HeightCm = H; S.Tint = SmokeChipTint; S.RimTint = FMath::Lerp(SmokeChipTint, SmokeRimLight, 0.35f); S.BodyAlpha = 0.60f; S.RimAlpha = 0.80f; S.RimPixels = 1.5f; S.SheenAlpha = 0.04f; return S; };
-	auto Hot = [SmokeAmber](float W, float H) { FGlassPanelSpec S; S.WidthCm = W; S.HeightCm = H; S.Tint = SmokeAmber; S.RimTint = FMath::Lerp(SmokeAmber, FLinearColor::White, 0.15f); S.BodyAlpha = 0.45f; S.RimAlpha = 0.90f; S.RimPixels = 2.0f; S.SheenAlpha = 0.06f; return S; };
+	auto Panel = [SmokePanelTint, SmokeRimLight, GlassBodyAlpha](float W, float H) { FGlassPanelSpec S; S.WidthCm = W; S.HeightCm = H; S.Tint = SmokePanelTint; S.RimTint = FMath::Lerp(SmokePanelTint, SmokeRimLight, 0.35f); S.BodyAlpha = GlassBodyAlpha; S.RimAlpha = 0.88f; S.RimPixels = 1.5f; S.SheenAlpha = 0.05f; return S; };
+	auto Chip = [SmokeChipTint, SmokeRimLight, GlassBodyAlpha](float W, float H) { FGlassPanelSpec S; S.WidthCm = W; S.HeightCm = H; S.Tint = SmokeChipTint; S.RimTint = FMath::Lerp(SmokeChipTint, SmokeRimLight, 0.35f); S.BodyAlpha = GlassBodyAlpha; S.RimAlpha = 0.80f; S.RimPixels = 1.5f; S.SheenAlpha = 0.04f; return S; };
+	auto Hot = [SmokeHotTint, SmokeAmber, GlassBodyAlpha](float W, float H) { FGlassPanelSpec S; S.WidthCm = W; S.HeightCm = H; S.Tint = SmokeHotTint; S.RimTint = SmokeAmber; S.BodyAlpha = GlassBodyAlpha; S.RimAlpha = 1.0f; S.RimPixels = 2.5f; S.SheenAlpha = 0.06f; return S; };
 	auto Make = [this, Base](const FGlassPanelSpec& Spec)
 	{
 		return MemoryRoomUI::MakeTranslucentMaterial(Base, MemoryRoomUI::MakeFrostedPanelTexture(Spec), this);
