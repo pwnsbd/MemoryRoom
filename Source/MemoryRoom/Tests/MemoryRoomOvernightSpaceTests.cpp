@@ -4,6 +4,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Engine/GameInstance.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/PackageName.h"
 #include "Space/MemoryRoomSpaceSubsystem.h"
@@ -197,7 +198,10 @@ bool FMemoryRoomOvernightSpaceArriveDarkTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("PIE prefix removed"), FMemoryRoomSpaceRules::NormalizeMapName(TEXT("/Game/Maps/UEDPIE_0_AlbumRoom")), MRSpaceTest_AlbumMap);
 
 	// The travel subsystem carries the arrival across OpenLevel, once.
-	UMemoryRoomTravelSubsystem* Travel = NewObject<UMemoryRoomTravelSubsystem>(GetTransientPackage());
+	// A game-instance subsystem must live inside a game instance.
+	UGameInstance* TravelOwner = NewObject<UGameInstance>(GetTransientPackage());
+	TravelOwner->AddToRoot();
+	UMemoryRoomTravelSubsystem* Travel = NewObject<UMemoryRoomTravelSubsystem>(TravelOwner);
 	Travel->AddToRoot();
 	FMemoryRoomPendingArrival Sent;
 	Sent.Space = EMemoryRoomSpace::AlbumRoom;
@@ -214,6 +218,7 @@ bool FMemoryRoomOvernightSpaceArriveDarkTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("TravelToSpace without a world does nothing"), Travel->TravelToSpace(nullptr, EMemoryRoomSpace::AlbumRoom, MRSpaceTest_AlbumMap, true));
 	TestFalse(TEXT("a refused travel leaves no arrival"), Travel->HasPendingArrival());
 	Travel->RemoveFromRoot();
+	TravelOwner->RemoveFromRoot();
 
 	FMemoryRoomStartupDecision D = FMemoryRoomSpaceRules::DecideStartup(Input);
 	TestEqual(TEXT("arrived: shows the Album Room"), static_cast<int32>(D.ShowSpace), static_cast<int32>(EMemoryRoomSpace::AlbumRoom));
