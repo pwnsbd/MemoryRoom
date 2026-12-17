@@ -8,6 +8,10 @@ public class MemoryRoom : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
+		// UnrealBuildTool skips a module's Tests folder unless told otherwise; the overnight
+		// automation tests live in Source/MemoryRoom/Tests and are #if WITH_DEV_AUTOMATION_TESTS.
+		bForceIncludeTestsFolder = true;
+
 		// Code is grouped by layer in subfolders (Core/, Space/, WristDial/). Includes name the
 		// folder from the module root, e.g. #include "Core/MemoryRoomSpiralLayout.h".
 		PublicIncludePaths.Add(ModuleDirectory);
