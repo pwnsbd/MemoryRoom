@@ -80,5 +80,5 @@ Contract: docs/contracts/overnight-spatial.md. Spec and task table: docs/design/
 | assets | 52+ synthesised sounds (`SourceAudio/Overnight`), props in Blender (`SourceArt/Overnight`) | sound agent, prop artist | done (75 sounds imported under /Game/Audio/Overnight; 24 props) |
 | 0 | T0a shared types, T0b header declarations | builder | done, merged |
 | 1 | T1 load flow, T2a hand logic, T3 glass, T4 feedback, T5 album layout, T6 clothesline layout, T7 print, T8 space travel, M1 AlbumRoom map | builders + editor agent | done, merged |
-| 2 | T2b hand glue, T9 manager hooks, T10 spaces + clothesline actor, T11 album book, T12 menu table | builders | done, merged, plus T4b first-run cards and W3 integration pass; T12 menu table NOT built |
-| 3 | T13 integrate, all tests, play-session checks, renders | Conductor + verifier | 46/46 automation tests pass; play-session checks run 2026-12-17; headset verdict pending (blocks merge to main) |
+| 2 | T2b hand glue, T9 manager hooks, T10 spaces + clothesline actor, T11 album book, T12 menu table | builders | done, merged, plus T4b first-run cards, W3 integration pass, T12 menu table (behind mr.Menu.Table, off) |
+| 3 | T13 integrate, all tests, play-session checks, renders | Conductor + verifier | 49/49 automation tests pass; play-session checks run 2026-12-17; headset verdict pending (blocks merge to main) |
