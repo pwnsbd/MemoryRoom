@@ -2,9 +2,9 @@
 
 #include "Menu/MemoryRoomMenuTableActor.h"
 
-#include "AMemoryRoomManager.h"
-#include "MemoryRoomMenuActor.h"
-#include "MemoryRoomSelectionComponent.h"
+#include "App/AMemoryRoomManager.h"
+#include "Menu/MemoryRoomMenuActor.h"
+#include "Interaction/MemoryRoomSelectionComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -17,7 +17,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Shared/MemoryRoomOvernightTypes.h"
-#include "Space/MemoryRoomSpaceSubsystem.h"
+#include "Spaces/MemoryRoomSpaceSubsystem.h"
 #include "UObject/UObjectIterator.h"
 
 namespace

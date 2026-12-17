@@ -4,7 +4,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "Print/MemoryRoomPrintMotion.h"
+#include "Prints/MemoryRoomPrintMotion.h"
 
 namespace
 {

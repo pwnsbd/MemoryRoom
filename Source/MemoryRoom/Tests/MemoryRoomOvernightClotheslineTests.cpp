@@ -4,7 +4,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "Core/MemoryRoomClotheslineLayout.h"
+#include "Layout/MemoryRoomClotheslineLayout.h"
 
 namespace
 {

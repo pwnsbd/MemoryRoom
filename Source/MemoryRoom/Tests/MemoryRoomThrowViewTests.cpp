@@ -4,9 +4,9 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "Interaction/MemoryRoomHandSignals.h"
-#include "Interaction/MemoryRoomReleaseLogic.h"
-#include "Interaction/MemoryRoomThrowView.h"
+#include "Input/MemoryRoomHandSignals.h"
+#include "Viewer/MemoryRoomReleaseLogic.h"
+#include "Viewer/MemoryRoomThrowView.h"
 
 // Expected values come from docs/contracts/image-viewing.md V3: a throw is >= 100 cm/s with the horizontal
 // velocity direction . head->hand horizontal direction >= 0.3 (no upward requirement); the print comes to

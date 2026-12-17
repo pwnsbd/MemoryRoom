@@ -4,7 +4,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "Album/MemoryRoomAlbumBookActor.h"
+#include "Spaces/MemoryRoomAlbumBookActor.h"
 
 // Which prints show while a page turns (brief, T11): the old spread's prints are hidden at mid-turn and
 // the new spread's shown; the page that rides the leaf is never shown.

@@ -4,8 +4,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "Interaction/MemoryRoomHandSignals.h"
-#include "Interaction/MemoryRoomReleaseLogic.h"
+#include "Input/MemoryRoomHandSignals.h"
+#include "Viewer/MemoryRoomReleaseLogic.h"
 #include "Math/RandomStream.h"
 
 // Synthetic 72 Hz frames. Expected values come from interaction.md 3, 4, 7.4 and its table talk:

@@ -4,7 +4,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "Interaction/MemoryRoomHandInputComponent.h"
+#include "Input/MemoryRoomHandInputComponent.h"
 
 // Expected values from the spec: a menu toggle reached from an input folds a held press into one
 // (BUILDER_RULES 9, interaction.md 3.5 "fire once per pinch"); near take = pinch within 6 cm of a print
