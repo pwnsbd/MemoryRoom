@@ -59,6 +59,10 @@ public:
 	static constexpr int32 MappingPriority = 100;
 
 private:
+	/** Last interaction profile strings logged by the probe in TickComponent. */
+	FString LastLoggedProfileLeft;
+	FString LastLoggedProfileRight;
+
 	void BuildMappingContext();
 	bool TryAddMappingContext();
 	void FindAimControllers();

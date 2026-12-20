@@ -106,9 +106,10 @@ After the headset test of PRs #16-#20, Pawan asked for a fresh start: one input,
 
 | Step | What | Kind | Owner | Status |
 |---|---|---|---|---|
-| S1 | Hands visible (fix from the live probe) | behaviour | Conductor + Pawan | waiting for the probe |
+| S1 | Hands visible: enable XR_EXT_hand_interaction in a new `MemoryRoomXR` module (contract: docs/contracts/hands-visible.md; cause found from source 2026-12-19, no probe needed) | behaviour | builder | branch `feature/hands-visible`, builder dispatched 2026-12-19; waits for headset verdict |
 | S2 | Module skeleton: folders, READMEs, file moves, include-direction check (contract: docs/contracts/one-system-skeleton.md) | move | builder | merged (PR #21): editor build green, 54/54 tests, play check ok in all three spaces |
-| S3 | Input module (draft contract: docs/contracts/one-system-input.md; S3a controllers, S3b hands) | behaviour | builder | next |
+| S3 | Input module (draft contract: docs/contracts/one-system-input.md; S3a controllers, S3b hands) | behaviour | builder | S3a merged (PR #22, then main via PR #23, 2026-12-17) at Pawan's request with NO headset verdict; first device build 2026-12-19. S3b not started |
+| M-shake | Meadow looks shaky / dizzy on Quest (Pawan 2026-12-19). Measure first (M7 never done): fps, GPU/CPU time at 90 Hz. Known from source: `r.MobileMSAA=2` in AndroidEngine.ini is not a 5.9 cvar (engine default `r.MSAACount=4` applies); no Android device profile; refresh rate unset (device at 90 Hz, contract assumes 72); foliage wind unchecked | behaviour | Conductor | waiting for a device measurement |
 | S4 | Interaction module + interface + handler registry | behaviour | | |
 | S5 | Prints split out of the photo actor | move | | |
 | S6 | Viewer + viewing spots | behaviour | | |

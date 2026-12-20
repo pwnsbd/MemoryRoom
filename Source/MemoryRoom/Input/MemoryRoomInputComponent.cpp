@@ -9,9 +9,11 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "HeadMountedDisplayFunctionLibrary.h"
 #include "InputAction.h"
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
+#include "MemoryRoom.h"
 #include "MotionControllerComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogMRInputComp, Log, All);
@@ -182,6 +184,20 @@ void UMemoryRoomInputComponent::FindAimControllers()
 void UMemoryRoomInputComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	// Probe: log the OpenXR interaction profile of each hand when it changes.
+	{
+		FString LeftProfile;
+		FString RightProfile;
+		UHeadMountedDisplayFunctionLibrary::GetCurrentInteractionProfile(EControllerHand::Left, LeftProfile);
+		UHeadMountedDisplayFunctionLibrary::GetCurrentInteractionProfile(EControllerHand::Right, RightProfile);
+		if (LeftProfile != LastLoggedProfileLeft || RightProfile != LastLoggedProfileRight)
+		{
+			LastLoggedProfileLeft = LeftProfile;
+			LastLoggedProfileRight = RightProfile;
+			UE_LOG(LogMemoryRoom, Log, TEXT("Interaction profile Left='%s' Right='%s'"), *LeftProfile, *RightProfile);
+		}
+	}
 
 	TryAddMappingContext();
 
