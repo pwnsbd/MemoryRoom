@@ -11,6 +11,6 @@ public class MemoryRoomTarget : TargetRules
 		DefaultBuildSettings = BuildSettingsVersion.V8;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Latest;
 
-		ExtraModuleNames.AddRange( new string[] { "MemoryRoom" } );
+		ExtraModuleNames.AddRange( new string[] { "MemoryRoom", "MemoryRoomXR" } );
 	}
 }
